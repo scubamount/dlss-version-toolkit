@@ -29,7 +29,7 @@
 ## TL;DR
 
 **DLSS Version Toolkit** is a Windows app that keeps your NVIDIA DLSS DLLs up to date and
-forces the render preset you want — across every game — in one click.
+forces the render preset you want in every game, in one click.
 
 > **Pick your presets → click Update All → restart your game.** The toolkit scans every place DLSS
 > lives on your system — NGX Release, the driver's OTA/staged versions, Streamline, and AnWave —
@@ -39,7 +39,7 @@ forces the render preset you want — across every game — in one click.
 > choice, unlocks games it marks "not supported", and applies your presets to every game profile.
 > It also updates itself.
 
-Single-file `.exe`. No installer. Your DLLs, your machine.
+It is one `.exe` file and has no installer.
 
 ---
 
