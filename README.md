@@ -1,3 +1,5 @@
+<picture><img src="docs/brand/github-header.png" alt="DLSS Version Toolkit" width="1280"></picture>
+
 # DLSS Version Toolkit
 
 <p align="center">
@@ -5,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/scubamount/dlss-version-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/scubamount/dlss-version-toolkit?color=76b900&label=latest" alt="Latest Release"></a>
-  <a href="https://github.com/scubamount/dlss-version-toolkit/releases"><img src="https://img.shields.io/github/downloads/scubamount/dlss-version-toolkit/total?color=green" alt="Downloads"></a>
+  <a href="https://github.com/scubamount/dlss-version-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/scubamount/dlss-version-toolkit?labelColor=080B0D&color=282D32&label=latest" alt="Latest Release"></a>
+  <a href="https://github.com/scubamount/dlss-version-toolkit/releases"><img src="https://img.shields.io/github/downloads/scubamount/dlss-version-toolkit/total?labelColor=080B0D&color=282D32" alt="Downloads"></a>
   <a href="https://github.com/scubamount/dlss-version-toolkit/stargazers"><img src="https://img.shields.io/github/stars/scubamount/dlss-version-toolkit?style=social" alt="Stars"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6" alt="Platform">
-  <img src="https://img.shields.io/badge/.NET-9.0-512BD4" alt=".NET 9">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-282D32?labelColor=080B0D" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-282D32?labelColor=080B0D" alt="Platform">
+  <img src="https://img.shields.io/badge/.NET-9.0-282D32?labelColor=080B0D" alt=".NET 9">
 </p>
 
 <p align="center">
