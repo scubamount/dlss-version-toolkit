@@ -1,12 +1,12 @@
 {
   "design": "Scuba Labs / Flame Carbon 1.1.0",
   "source": "https://github.com/scubamount/scuba-labs",
-  "commit": "a55dc47b14c887acfa16482677b396e3b96f49ed",
+  "commit": "d890973c223214bf85b38dd577646633632cc5db",
   "project": "dlss-version-toolkit",
   "files": {
     "docs/brand/github-header.png": "templates/dlss-version-toolkit/github-header.png"
   },
   "sha256": {
-    "docs/brand/github-header.png": "af9318b07b8db8cc89f5dab4299403b424472a176f321de75d6561a357416196"
+    "docs/brand/github-header.png": "ce6ca988e43cab865ac5d52a75ab5ce78c3544aa04493fa02caa844f85e0d246"
   }
 }
