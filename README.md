@@ -28,15 +28,15 @@
 
 ## TL;DR
 
-**DLSS Version Toolkit** is a Windows app that keeps your NVIDIA DLSS DLLs up to date and
-forces the render preset you want in every game, in one click.
+**DLSS Version Toolkit** updates NVIDIA DLSS DLLs on Windows and lets you
+apply render presets to driver profiles.
 
 > **Pick your presets → click Update All → restart your game.** The toolkit scans every place DLSS
 > lives on your system (NGX Release, the driver's OTA/staged versions, Streamline, and AnWave),
 > finds the newest build of each DLL (Super Resolution, Frame Generation, Ray Reconstruction,
 > DeepDVC, DLSSNR), downloads the latest official Streamline and DLSS SDKs, syncs those DLLs into NGX
 > Release (and mirrors them to AnWave), whitelists the NVIDIA App so it stops reverting your
-> choice, unlocks games it marks "not supported", and applies your presets to every game profile.
+> choice, unlocks games it marks "not supported", and tries to write your presets to the selected driver profiles.
 > It also updates itself.
 
 It is one `.exe` file and has no installer.
@@ -76,8 +76,8 @@ DLSS override enabled.
 
 | Action | What happens |
 |---|---|
-| **Update All** | The one button, with a pre-flight dialog that confirms the run and can import local DLLs before anything starts. Then: whitelist → unlock "not supported" games → apply presets to all games → download Streamline + DLSS SDK → sync to NGX Release → import/re-assert local overrides → set up or update AnWave. A run-report drawer names every step's outcome, including what was skipped and why |
-| **Override Presets** | Separate **DLSS-SR**, **DLSS-RR** and **DLSS-FG** preset pickers (Default, A–M, or Latest) applied to the base profile **and every game profile** |
+| **Update All** | The one button, with a pre-flight dialog that confirms the run and can import local DLLs before anything starts. Then: whitelist → unlock "not supported" games → apply presets to driver profiles → download Streamline + DLSS SDK → sync to NGX Release → import/re-assert local overrides → set up or update AnWave. A run-report drawer names every step's outcome, including what was skipped and why |
+| **Override Presets** | Separate **DLSS-SR**, **DLSS-RR** and **DLSS-FG** preset pickers (Default, A–M, or Latest) for the base profile, with an option to target all game profiles |
 | **Reset all overrides…** | Puts back what the toolkit changed: driver preset and frame-generation settings return to their pre-toolkit values on each profile (NVIDIA's default where nothing was set). The first Reset after upgrading from v0.76 or earlier cannot tell earlier toolkit writes from your own, so it returns every game profile to NVIDIA's default (the dialog says so); later Resets are exact. `nvngx_config.txt` and the DLSS indicator return to their recorded baseline. The current config is backed up first. DLL files in the NGX folder are not removed |
 | **Frame Generation control** | DLSS-FG **mode** (Don't change / Off / Fixed / Auto / Dynamic) and **multiplier** (2x–6x). Your selections persist between launches |
 | **Import Local DLLs** | Have a DLL that Update All does not find, for example from the folder of a game? Import loose `nvngx_*.dll` files directly. The toolkit records them in an override manifest so Update All preserves them instead of silently overwriting them, and re-applies them after every sync unless an official release supersedes them |
@@ -181,7 +181,7 @@ NVIDIA DLSS DLLs live in several places. The toolkit scans, compares, and syncs 
 1. **Pre-flight**: a dialog confirms the run and optionally lets you pick a folder of local DLLs to import as part of it. After you confirm, the toolkit checks the network (only needed when no SDK is cached), ≥500 MB free disk and a writable NGX folder
 2. **Whitelist**: removes the NVIDIA App override restrictions that otherwise revert your choice
 3. **Unlock**: flips `IsOpsSupported` on games the NVIDIA App reports as "not supported" (backs up `ApplicationStorage.json` first)
-4. **Preset sweep**: applies your SR / RR / FG presets, FG mode and multiplier to the base profile + every game profile. Each feature is handled on its own: a feature left at Default is not written at all, so overrides you set in the NVIDIA App for it stay as they are. The step runs whenever any one of the three has a preset. Profiles the driver refuses are counted and reported
+4. **Preset sweep**: tries to write your SR / RR / FG presets, FG mode and multiplier to the base profile and, if selected, all game profiles. It skips missing or invalid profiles. Each feature is handled on its own: a feature left at Default is not written at all, so overrides you set in the NVIDIA App for it stay as they are. The step runs whenever any one of the three has a preset. Profiles the driver refuses are counted and reported
 5. **Streamline**: downloads the Streamline SDK (size-verified) and syncs it to NGX first: it is the comprehensive source, carrying Frame Generation, Ray Reconstruction and DeepDVC DLLs
 6. **DLSS SDK**: downloads the latest official SDK from NVIDIA/DLSS (skipped if cached) and lays its newer Super Resolution DLL on top
 7. **Sync**: copies to NGX Release with a verified backup + automatic rollback; if the version is unchanged but any canonical component DLL that the source actually provides is missing, it is recreated
