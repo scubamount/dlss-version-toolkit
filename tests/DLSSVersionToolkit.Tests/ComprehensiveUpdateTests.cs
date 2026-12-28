@@ -12,6 +12,51 @@ namespace DLSSVersionToolkit.Tests;
 /// </summary>
 public class ComprehensiveUpdateTests
 {
+    [Fact]
+    public void NativeVersion_WithBuildLabelAndLongPath_UsesNumericResource()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var source = Path.Combine(Environment.SystemDirectory, "msvcrt.dll");
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(source);
+            var expected = $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}.{info.FilePrivatePart}";
+            var folder = root.CreateSubdirectory(Path.Combine(new string('a', 136), new string('b', 136)));
+            var path = Path.Combine(folder.FullName, "nvngx_dlss.dll");
+            File.Copy(source, path);
+            Assert.Equal(expected, DllVersionReader.ReadFileVersion(source));
+            Assert.Equal(expected, new NgxConfigParser().Parse(folder.FullName).DLSS);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void LockedCompanion_DoesNotLeaveHalfAnUpdate()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "NVIDIA", "NGX", $"test-{Guid.NewGuid():N}");
+        var target = Directory.CreateDirectory(Path.Combine(root, NgxScanner.ReleaseSubPath, "310.7.0"));
+        var sdk = Directory.CreateDirectory(Path.Combine(root, "sdk"));
+        try
+        {
+            const string sr = "nvngx_dlss.dll", fg = "nvngx_dlssg.dll";
+            var main = Path.Combine(target.FullName, sr);
+            var companion = Path.Combine(target.FullName, fg);
+            File.WriteAllText(main, "previous SR");
+            File.WriteAllText(companion, "previous FG");
+            foreach (var dll in new[] { sr, fg })
+                File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), Path.Combine(sdk.FullName, dll));
+            var service = new UpgradeService(new NgxScanner(new NgxConfigParser()), new BackupService(), new VersionComparer());
+            using var locked = File.Open(companion, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var op = service.SyncToNGX(sdk.FullName, "StreamlineSDK", root);
+            Assert.Equal("previous SR", File.ReadAllText(main));
+            Assert.Equal("previous FG", File.ReadAllText(companion));
+            Assert.Equal(DLSSVersionToolkit.Core.Models.OperationStatus.RolledBack, op.Status);
+        }
+        finally { Directory.Delete(root, true); }
+    }
     // --- DllVersionReader: graceful handling of missing / no-version files ---
 
     [Fact]

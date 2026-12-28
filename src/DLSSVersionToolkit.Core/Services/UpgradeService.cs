@@ -283,7 +283,8 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 		return operation;
 	}
 
-	operation.BackupPath = backupPath;
+        operation.BackupPath = backupPath;
+        var changes = new List<(string Destination, bool Existed)>();
         try
         {
 		foreach (var dll in NgxDllNames)
@@ -298,8 +299,8 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			{
 				throw new InvalidOperationException($"DLL {dll} failed signature verification");
 			}
-			OperationGuard.CopyVerified(srcDll, destDll);
-			operation.FilesCopied.Add(dll);
+            ReplaceFile(srcDll, destDll, changes);
+            operation.FilesCopied.Add(dll);
 		}
 
 		var srcConfig = FindConfig(staging.Path);
@@ -307,7 +308,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			?? Path.Combine(operation.TargetPath, "nvngx_package_config.txt");
 		if (srcConfig != null)
 		{
-			OperationGuard.CopyVerified(srcConfig, destConfig);
+            ReplaceFile(srcConfig, destConfig, changes);
 			operation.FilesCopied.Add("nvngx_package_config.txt");
 		}
 
@@ -324,13 +325,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
             operation.Status = OperationStatus.Failed;
             operation.ErrorMessage = ex.Message;
 
-            if (operation.FilesCopied.Count > 0)
-            {
-                if (_backupService.RestoreBackup(operation.BackupPath, operation.TargetPath))
-                    operation.Status = OperationStatus.RolledBack;
-                else
-                    operation.ErrorMessage += $" Restore failed. Close running games and restore {operation.BackupPath} from NGX Backups.";
-            }
+            RollBackChanges(operation, changes);
         }
 
         return operation;
@@ -357,7 +352,8 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 		return operation;
 	}
 
-	operation.BackupPath = backupPath;
+        operation.BackupPath = backupPath;
+        var changes = new List<(string Destination, bool Existed)>();
         try
         {
             var binPath = ResolveBinPath(operation.SourcePath);
@@ -378,8 +374,8 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 				if (File.Exists(destDll) && _versionComparer.IsNewer(
 					DllVersionReader.ReadFileVersion(destDll) ?? "", DllVersionReader.ReadFileVersion(srcDll) ?? ""))
 					continue;
-				OperationGuard.CopyVerified(srcDll, destDll);
-				operation.FilesCopied.Add(dll);
+                ReplaceFile(srcDll, destDll, changes);
+                operation.FilesCopied.Add(dll);
 			}
 
 		var srcConfig = Path.Combine(binPath, "nvngx_package_config.txt");
@@ -387,7 +383,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			?? Path.Combine(operation.TargetPath, "nvngx_package_config.txt");
 		if (operation.FilesCopied.Contains("nvngx_dlss.dll") && File.Exists(srcConfig))
 		{
-			OperationGuard.CopyVerified(srcConfig, destConfig);
+            ReplaceFile(srcConfig, destConfig, changes);
 			operation.FilesCopied.Add("nvngx_package_config.txt");
 		}
 
@@ -415,16 +411,55 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
             operation.Status = OperationStatus.Failed;
             operation.ErrorMessage = ex.Message;
 
-            if (operation.FilesCopied.Count > 0)
-            {
-                if (_backupService.RestoreBackup(operation.BackupPath, operation.TargetPath))
-                    operation.Status = OperationStatus.RolledBack;
-                else
-                    operation.ErrorMessage += $" Restore failed. Close running games and restore {operation.BackupPath} from NGX Backups.";
-            }
+            RollBackChanges(operation, changes);
         }
 
         return operation;
+    }
+
+    private static void ReplaceFile(string source, string destination, List<(string Destination, bool Existed)> changes)
+    {
+        var existed = File.Exists(destination);
+        OperationGuard.CopyVerified(source, destination);
+        changes.Add((destination, existed));
+    }
+
+    private void RollBackChanges(UpgradeOperation operation, List<(string Destination, bool Existed)> changes)
+    {
+        if (changes.Count == 0) return;
+        if (_backupService.RestoreBackup(operation.BackupPath, operation.TargetPath))
+        {
+            operation.Status = OperationStatus.RolledBack;
+            return;
+        }
+
+        // A reader holding a different DLL can prevent renaming the whole release folder on
+        // Windows. Undo just the files we replaced, without touching the locked companion.
+        var restored = Directory.Exists(operation.TargetPath);
+        if (restored)
+        {
+            foreach (var (destination, existed) in changes)
+            {
+                try
+                {
+                    if (existed)
+                    {
+                        var relative = Path.GetRelativePath(operation.TargetPath, destination);
+                        OperationGuard.CopyVerified(Path.Combine(operation.BackupPath, relative), destination);
+                    }
+                    else File.Delete(destination);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    restored = false;
+                    Debug.WriteLine($"Could not roll back {destination}: {ex.Message}");
+                }
+            }
+        }
+        if (restored)
+            operation.Status = OperationStatus.RolledBack;
+        else
+            operation.ErrorMessage += $" Restore failed. Close running games and restore {operation.BackupPath} from NGX Backups.";
     }
 
     // One allowlist for the whole app: NgxPathResolver.WriteRoots. This used to be a private

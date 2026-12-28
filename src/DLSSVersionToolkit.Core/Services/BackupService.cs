@@ -88,8 +88,8 @@ public class BackupService : IBackupService
 
         try
         {
-            var effectiveSource = EnsureLongPathSupport(releaseFolderPath);
-            var effectiveDest = EnsureLongPathSupport(backupPath);
+            var effectiveSource = OperationGuard.EnsureLongPathSupport(releaseFolderPath);
+            var effectiveDest = OperationGuard.EnsureLongPathSupport(backupPath);
 
             CopyDirectory(effectiveSource, effectiveDest);
 
@@ -132,7 +132,7 @@ public class BackupService : IBackupService
         var aside = prefix + NgxScanner.RestoreAsideSuffix;
         try
         {
-            CopyDirectory(EnsureLongPathSupport(backupPath), EnsureLongPathSupport(staged));
+            CopyDirectory(OperationGuard.EnsureLongPathSupport(backupPath), OperationGuard.EnsureLongPathSupport(staged));
             if (CountFiles(staged) != expectedCount)
                 return false;
 
@@ -202,15 +202,6 @@ public class BackupService : IBackupService
             return Directory.GetFiles(path, "*", SearchOption.AllDirectories).Length;
         }
         catch (Exception ex) { Debug.WriteLine($"CountFiles: error: {ex.Message}"); return 0; }
-    }
-
-    private static string EnsureLongPathSupport(string path)
-    {
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
-            return path;
-        if (OperatingSystem.IsWindows() && path.Length >= 240)
-            return @"\\?\" + path;
-        return path;
     }
 
     private static void CopyDirectory(string source, string destination)

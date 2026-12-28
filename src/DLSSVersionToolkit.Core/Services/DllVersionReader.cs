@@ -59,13 +59,16 @@ public static class DllVersionReader
             if (string.IsNullOrEmpty(dllPath) || !File.Exists(dllPath))
                 return null;
 
-            var info = FileVersionInfo.GetVersionInfo(dllPath);
+            // Windows version APIs can return an empty resource for an otherwise readable long path.
+            var info = FileVersionInfo.GetVersionInfo(OperationGuard.EnsureLongPathSupport(dllPath));
 
             // FileVersion is the dotted string ("310.7.0.0"). Some DLLs only populate the numeric
             // FileVersionPart fields, so rebuild from those when the string is empty.
-            var fileVersion = info.FileVersion?.Trim();
-            if (!string.IsNullOrEmpty(fileVersion))
-                return NormalizeCommaVersion(fileVersion);
+            var fileVersion = NormalizeCommaVersion(info.FileVersion?.Trim() ?? "");
+            if (IsValidVersion(fileVersion))
+                return fileVersion;
+
+            // FileVersion may include a build label. The fixed resource is still numeric.
 
             if (info.FileMajorPart != 0 || info.FileMinorPart != 0 ||
                 info.FileBuildPart != 0 || info.FilePrivatePart != 0)

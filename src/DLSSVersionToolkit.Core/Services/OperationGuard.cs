@@ -168,6 +168,14 @@ public static class OperationGuard
         return false;
     }
 
+    internal static string EnsureLongPathSupport(string path)
+    {
+        if (!OperatingSystem.IsWindows() || path.Length < 240 || path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            return path;
+        var full = Path.GetFullPath(path);
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+    }
+
     internal static void CopyVerified(string source, string destination)
     {
         var staged = destination + $".{Guid.NewGuid():N}.partial";

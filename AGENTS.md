@@ -196,7 +196,9 @@ applied."
 - **v0.80**: Restoring the oldest of ten snapshots keeps it until the restore finishes.
   Back-to-back updates get separate backups. Update All skips broken downloads and no longer
   replaces a newer DLL to repair a missing companion. Local imports keep their individual
-  file identities, and a recorded DLSSNR import now appears on rescan.
+  file identities, and a recorded DLSSNR import now appears on rescan. A locked companion
+  no longer strands an updated DLL beside an old one. Long Windows paths and version strings
+  with build labels now show the numeric version.
 
 - **v0.79**: `DrsBaselineStore.EnsureCreated` threw away `Save`'s result and reported success
   when the baseline never reached disk; a trusted baseline held only in memory is lost on exit and
