@@ -326,11 +326,12 @@ public sealed class PresetOverrideService : IPresetOverrideService
                                     continue;
 
                                 var profileName = profile.Name;
+                                // Retry this game on the next run even if the driver rejects this write.
+                                indexedNames.Add(profileName);
                                 CaptureBeforeFirstWrite(profile, profileName);
                                 ApplyToProfile(profile, presetValue, options);
                                 profilesUpdated++;
                                 gameProfilesUpdated++;
-                                indexedNames.Add(profileName);
                             }
                             catch (NVIDIAApiException pex)
                             {

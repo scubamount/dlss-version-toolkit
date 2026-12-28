@@ -118,8 +118,11 @@ public class AnWaveAutoService : IAnWaveAutoService
     public AnWaveDetectionResult DetectInstalled()
     {
         var mainDll = Path.Combine(InstallDir, "nvngx_dlss.dll");
-        if (!File.Exists(mainDll))
+        if (!OperationGuard.VerifyDllSignature(mainDll) || !Directory.EnumerateFiles(InstallDir, "nvidiaDlssGlom*.exe").Any())
+        {
+            _installedPath = null;
             return new AnWaveDetectionResult { IsInstalled = false };
+        }
 
         _installedPath = InstallDir;
 
@@ -240,11 +243,6 @@ progress?.Report(30);
 	string? glomTmpDir = null;
 	try
 {
-            // Clean up previous exe if any
-            foreach (var oldExe in Directory.GetFiles(InstallDir, "nvidiaDlssGlom*.exe"))
-            {
-                try { File.Delete(oldExe); } catch { }
-            }
 
 			glomTmpDir = Path.Combine(Path.GetTempPath(), $"DLSSVT_glom_{Guid.NewGuid():N}");
 			Directory.CreateDirectory(glomTmpDir);
@@ -255,29 +253,15 @@ progress?.Report(30);
 				entry.WriteToDirectory(glomTmpDir, new ExtractionOptions { Overwrite = true });
             }
 
-		// Move extracted files to install dir
-		foreach (var file in Directory.GetFiles(glomTmpDir, "*", SearchOption.AllDirectories))
-		{
-			var srcInfo = new FileInfo(file);
-			var dest = Path.Combine(InstallDir, Path.GetFileName(file));
-			File.Copy(file, dest, true);
+        var glom = Directory.EnumerateFiles(glomTmpDir, "nvidiaDlssGlom*.exe", SearchOption.AllDirectories).FirstOrDefault();
+        if (glom == null || new FileInfo(glom).Length == 0)
+            throw new InvalidDataException("nvidiaDlssGlom.exe not found after extraction.");
+        foreach (var file in Directory.EnumerateFiles(glomTmpDir, "*", SearchOption.AllDirectories))
+            OperationGuard.CopyVerified(file, Path.Combine(InstallDir, Path.GetFileName(file)));
 
-			// Post-copy verification: a failed verify deletes the corrupt file. The glom exe's
-			// existence is the gate for setup success below, and File.Exists passes on a
-			// size-corrupt copy — Debug-only here meant a broken install reported as done.
-			// Same predicate as the DLL loop below (v0.0.57); its twin was left behind (v0.0.61).
-			if (!OperationGuard.VerifyFile(dest, srcInfo.Length))
-			{
-				System.Diagnostics.Debug.WriteLine($"ExtractGlomFromCache: post-copy verification failed for {dest}");
-				try { File.Delete(dest); } catch { }
-				continue;
-			}
-		}
-
-		// Verify nvidiaDlssGlom.exe exists after extraction
-		var glomExe = Directory.GetFiles(InstallDir, "nvidiaDlssGlom*.exe", SearchOption.AllDirectories).FirstOrDefault();
-		if (glomExe == null || !File.Exists(glomExe))
-			return new AnWaveSetupResult { Success = false, ErrorMessage = "nvidiaDlssGlom.exe not found after extraction." };
+        foreach (var oldExe in Directory.EnumerateFiles(InstallDir, "nvidiaDlssGlom*.exe"))
+            if (!string.Equals(Path.GetFileName(glom), Path.GetFileName(oldExe), StringComparison.OrdinalIgnoreCase))
+                TryDeleteFile(oldExe);
 
 	}
 	// SharpCompressException is the base of every SharpCompress 0.49.1 archive/format error
@@ -343,39 +327,20 @@ progress?.Report(30);
 			Directory.CreateDirectory(dllTmpDir);
 			System.IO.Compression.ZipFile.ExtractToDirectory(ngxZipPath, dllTmpDir, true);
 
-		// Copy nvngx DLLs + config to install dir with verification
-		foreach (var dll in Directory.GetFiles(dllTmpDir, "nvngx_*.dll", SearchOption.AllDirectories))
-		{
-			try
-			{
-				var srcSize = new FileInfo(dll).Length;
-				var dest = Path.Combine(InstallDir, Path.GetFileName(dll));
-				File.Copy(dll, dest, true);
-
-				// Post-copy verification: a failed verify is a FAILED copy. It must not be counted,
-				// or the run reports files that are not actually on disk (v0.0.57).
-				if (!OperationGuard.VerifyFile(dest, srcSize))
-				{
-					System.Diagnostics.Debug.WriteLine($"ExtractGlomFromCache: DLL post-copy verification failed for {dest}");
-					try { File.Delete(dest); } catch { }
-					continue;
-				}
-				copiedDlls.Add(dest);
-			}
-			catch (Exception ex_dll) { System.Diagnostics.Debug.WriteLine($"ExtractGlomFromCache: DLL copy failed: {ex_dll.Message}"); }
-		}
-		var cfg = Directory.GetFiles(dllTmpDir, "nvngx_package_config.txt", SearchOption.AllDirectories).FirstOrDefault();
-		if (cfg != null)
-		{
-			try { File.Copy(cfg, Path.Combine(InstallDir, "nvngx_package_config.txt"), true); } catch { }
-		}
-
-		// Verify the main DLL has a valid PE signature
-		var mainDll = Path.Combine(InstallDir, "nvngx_dlss.dll");
-		if (File.Exists(mainDll) && !OperationGuard.VerifyDllSignature(mainDll))
-			return new AnWaveSetupResult { Success = false, ErrorMessage = "Downloaded nvngx_dlss.dll failed PE signature verification." };
-
-		// Clean up
+        var mainDll = Directory.EnumerateFiles(dllTmpDir, "nvngx_dlss.dll", SearchOption.AllDirectories)
+            .FirstOrDefault(OperationGuard.VerifyDllSignature);
+        if (mainDll == null)
+            return new AnWaveSetupResult { Success = false, ErrorMessage = "No valid x64 nvngx_dlss.dll in the downloaded package." };
+        var folder = Path.GetDirectoryName(mainDll)!;
+        foreach (var dll in Directory.EnumerateFiles(folder, "nvngx_*.dll"))
+        {
+            if (!OperationGuard.VerifyDllSignature(dll)) continue;
+            var dest = Path.Combine(InstallDir, Path.GetFileName(dll));
+            OperationGuard.CopyVerified(dll, dest);
+            copiedDlls.Add(dest);
+        }
+        var cfg = Path.Combine(folder, "nvngx_package_config.txt");
+        if (File.Exists(cfg)) OperationGuard.CopyVerified(cfg, Path.Combine(InstallDir, "nvngx_package_config.txt"));
 	}
 	catch (Exception ex)
 	{
@@ -388,12 +353,11 @@ progress?.Report(30);
 
         // v0.0.57: every copy either verified or was deleted. Zero survivors = nothing happened;
         // say so instead of writing an override that points at DLLs that do not exist.
-        if (copiedDlls.Count == 0)
+        if (!copiedDlls.Contains(Path.Combine(InstallDir, "nvngx_dlss.dll"), StringComparer.OrdinalIgnoreCase))
             return new AnWaveSetupResult
             {
                 Success = false,
-                ErrorMessage = "None of the downloaded DLSS DLLs passed post-copy verification — " +
-                               "nothing was installed and no override was written. Check disk space and re-run."
+                ErrorMessage = "The main DLSS DLL was not installed. No override was written. Check disk space and re-run."
             };
 
         progress?.Report(90);
@@ -512,7 +476,7 @@ progress?.Report(30);
         // its immediate children — NOT recursively into the whole versions/ tree, which would
         // let a sibling (older) version's DLL bleed in. That sibling-bleed was a root cause of
         // AnWave applying 310.6 right after NGX synced 310.7.
-        var ngxDll = Directory.GetFiles(latestRelease.Path, "nvngx_dlss.dll", SearchOption.AllDirectories).FirstOrDefault();
+        var ngxDll = DllVersionReader.FindComponentFile(latestRelease.Path, "nvngx_dlss.dll");
         var ngxFolder = ngxDll != null ? Path.GetDirectoryName(ngxDll) : null;
 
         if (ngxFolder == null || !Directory.Exists(ngxFolder))
@@ -528,43 +492,45 @@ progress?.Report(30);
         // Derives from UpgradeService.NgxDllNames (the canonical set) so this list cannot drift
         // from what UpgradeService syncs — v0.0.43's DeepDVC-missing bug was exactly that drift.
         var dllsToCopy = UpgradeService.NgxDllNames;
+        if (!OperationGuard.VerifyDllSignature(ngxDll!))
+        {
+            result.ErrorMessage = "Cannot apply nvngx_dlss.dll: the NGX Release file is not a valid x64 image. Repair it and try again.";
+            result.FailedFiles.Add(result.ErrorMessage);
+            return result;
+        }
 
 	foreach (var dllName in dllsToCopy)
 	{
-		var srcDll = Path.Combine(ngxFolder, dllName);
-		if (File.Exists(srcDll))
+		var srcDll = DllVersionReader.FindComponentFile(latestRelease.Path, dllName);
+		if (srcDll != null)
 		{
 			// Pre-copy: verify source DLL has valid PE signature
-			if (!OperationGuard.VerifyDllSignature(srcDll))
+			if (srcDll != ngxDll && !OperationGuard.VerifyDllSignature(srcDll))
 			{
 				System.Diagnostics.Debug.WriteLine($"AutoApplySync: source DLL failed signature check: {srcDll}");
 				result.FailedFiles.Add($"{dllName}: PE signature check failed");
 				continue; // Skip this DLL rather than fail the whole operation
 			}
 
-			var srcSize = new FileInfo(srcDll).Length;
-			var destPath = Path.Combine(anWavePath, dllName);
-			File.Copy(srcDll, destPath, true);
-
-			// Post-copy verification: check file size matches. A failed verify is a FAILED copy —
-			// it must not land in FilesCopied or the run counts bytes that are not on disk (v0.0.57).
-			if (!OperationGuard.VerifyFile(destPath, srcSize))
-			{
-				System.Diagnostics.Debug.WriteLine($"AutoApplySync: post-copy verification failed for {destPath}");
-				try { File.Delete(destPath); } catch { }
-				result.FailedFiles.Add($"{dllName}: post-copy size verification failed");
-				continue;
-			}
-
-			result.FilesCopied.Add(dllName);
+            try
+            {
+                OperationGuard.CopyVerified(srcDll, Path.Combine(anWavePath, dllName));
+                result.FilesCopied.Add(dllName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result.FailedFiles.Add($"{dllName}: {ex.Message}");
+                if (dllName == "nvngx_dlss.dll") break;
+            }
             }
         }
 
-        // Derive the applied version from the DLL we just copied — its FileVersionInfo is the
-        // authoritative source. The SDK zips do NOT ship nvngx_package_config.txt, so the old
-        // config-parse path always missed and fell back to a hardcoded "310.6.0". Read the real
-        // version from nvngx_dlss.dll instead.
-        result.AppliedVersion = DllVersionReader.ReadDlssVersionFromFolder(ngxFolder);
+        if (!result.FilesCopied.Contains("nvngx_dlss.dll"))
+        {
+            result.ErrorMessage = "Could not copy nvngx_dlss.dll. Close running games and try again.";
+            return result;
+        }
+        result.AppliedVersion = DllVersionReader.ReadDlssVersionFromFolder(anWavePath);
 
         // Copy the package config too IF the source happens to provide one (older NGX layouts do;
         // SDK zips do not). Never the version source anymore — purely a passthrough artifact.
@@ -572,23 +538,15 @@ progress?.Report(30);
         if (File.Exists(srcConfig))
         {
             var destConfig = Path.Combine(anWavePath, "nvngx_package_config.txt");
-            File.Copy(srcConfig, destConfig, true);
+            OperationGuard.CopyVerified(srcConfig, destConfig);
             result.FilesCopied.Add("nvngx_package_config.txt");
-
-            // Last-resort version source only if the DLL had no readable version resource.
-            if (string.IsNullOrEmpty(result.AppliedVersion))
-            {
-                var content = File.ReadAllText(srcConfig);
-                var match = Regex.Match(content, @"dlss,\s+([\d.]+)", RegexOptions.IgnoreCase);
-                if (match.Success)
-                    result.AppliedVersion = match.Groups[1].Value;
-            }
         }
 
-        // Final fallback: the scanned NGX entry's parsed version (from NgxScanner). Still never a
-        // hardcoded literal.
-        if (string.IsNullOrEmpty(result.AppliedVersion) && DllVersionReader.IsReportedVersion(latestRelease.DLSS))
-            result.AppliedVersion = latestRelease.DLSS;
+        if (string.IsNullOrEmpty(result.AppliedVersion))
+        {
+            result.ErrorMessage = "Cannot read the version of nvngx_dlss.dll. The override was not activated.";
+            return result;
+        }
 
         progress?.Report(70);
 

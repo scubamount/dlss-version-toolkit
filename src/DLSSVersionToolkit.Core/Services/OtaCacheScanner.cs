@@ -101,7 +101,7 @@ public class OtaCacheScanner
     /// harvestable payload found. Never throws; access failures land in <paramref name="errors"/>
     /// when supplied so an empty result is never the only symptom.
     /// </summary>
-    public List<HarvestedPayload> Harvest(string ngxBasePath, List<string>? errors = null)
+    public List<HarvestedPayload> Harvest(string ngxBasePath, List<string>? errors = null, OverrideRecord? localNr = null)
     {
         var results = new List<HarvestedPayload>();
         if (string.IsNullOrWhiteSpace(ngxBasePath))
@@ -111,6 +111,17 @@ public class OtaCacheScanner
         // CDNServerType split (0 = production, 1 = staging).
         HarvestTree(Path.Combine(ngxBasePath, "models"), SourceProduction, results, errors);
         HarvestTree(Path.Combine(ngxBasePath, "Staging", "models"), SourceStaging, results, errors);
+
+        // NR is a local import, not an OTA release. Only show the recorded model if it is on disk.
+        if (localNr != null && NgxModelLayout.IsPackedVersionFolderName(localNr.PackedFolder))
+        {
+            var files = NgxModelLayout.GetComponentFilesDir(ngxBasePath, "dlssnr", localNr.PackedFolder, localNr.Staging);
+            var payload = NgxModelLayout.GetBinFileNames().Select(name => Path.Combine(files, name)).FirstOrDefault(File.Exists);
+            if (payload != null)
+                results.Add(new HarvestedPayload("dlssnr", "nvngx_dlssnr.dll",
+                    DllVersionReader.ReadFileVersion(payload) ?? NgxConfigParser.VersionUnreadable,
+                    localNr.PackedFolder, payload, localNr.Staging ? "Local import (staging)" : "Local import"));
+        }
         return results;
     }
 
@@ -186,8 +197,8 @@ public class OtaCacheScanner
     /// sits at 310.6.0 — so a row shows the components that actually exist at that version and
     /// <see cref="NgxConfigParser.VersionAbsent"/> for the rest. That is the v0.68 status
     /// vocabulary: absent means not there, <see cref="NgxConfigParser.VersionUnreadable"/> means
-    /// there but unreadable, and "N/A" means inapplicable. NR and DeepDVC are always "N/A" here
-    /// because NVIDIA's OTA channel does not carry them. The codes are referenced by name, never
+    /// there but unreadable, and "N/A" means inapplicable. NR is only reported for a local
+    /// import, never as an OTA release. The codes are referenced by name, never
     /// respelled — a fourth spelling would compare as a real version (StatusCodes gate).
     /// </summary>
     public List<DLSSVersionEntry> ToEntries(IEnumerable<HarvestedPayload> payloads)
@@ -219,7 +230,7 @@ public class OtaCacheScanner
                 DLSSD = ComponentVersion("nvngx_dlssd.dll"),
                 // Not carried by NVIDIA's OTA channel — inapplicable, not missing.
                 DeepDVC = "N/A",
-                DLSSNR = "N/A",
+                DLSSNR = group.FirstOrDefault(p => p.ComponentDir == "dlssnr")?.Version ?? "N/A",
                 // No sl.common.dll in the nvngx component tree.
                 Streamline = "N/A",
                 Path = Directory.GetParent(anchor.PayloadPath)?.FullName ?? anchor.PayloadPath,

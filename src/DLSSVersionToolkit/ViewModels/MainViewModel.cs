@@ -659,28 +659,22 @@ private static string PadVersionTo4(string v)
 /// Never throws: a failure here must not fail an otherwise good update, but it is always
 /// reported in the summary rather than swallowed into Debug (the v0.0.42 lesson).
 /// </summary>
-private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, string? streamlineChannelVersion)
+private async Task ReassertOverridesAsync(string ngxBase, string releasePath)
 {
 	try
 	{
 		var manifest = _overrideManifestService.Load();
 		if (manifest.Overrides.Count == 0)
-			return "";
+			return;
 
-		// What the download channel just made available, per component. Both SR and RR/FG/DeepDVC
-		// come from the two SDKs, so the channel version for each DLL is whichever SDK supplies it.
-		// nvngx_dlssnr.dll is deliberately EXCLUDED (v0.65): no download channel ships NR, so any
-		// channel version we invent for it would falsely mark a user's dropped-in NR import
-		// "superseded" and skip re-asserting it — exactly the harm the manifest exists to prevent.
-		// Absent key => Evaluate sees channel unknown => never supersedes.
+		// The Streamline SDK tag (2.x) is not the version of the DLSS files it ships (310.x).
+		// Compare the component that landed, not the archive label. Neither SDK supplies NR.
 		var channelByDll = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 		foreach (var dll in UpgradeService.NgxDllNames)
 		{
 			if (string.Equals(dll, "nvngx_dlssnr.dll", StringComparison.OrdinalIgnoreCase))
 				continue;
-			channelByDll[dll] = string.Equals(dll, "nvngx_dlss.dll", StringComparison.OrdinalIgnoreCase)
-				? dlssChannelVersion
-				: streamlineChannelVersion ?? dlssChannelVersion;
+			channelByDll[dll] = DllVersionReader.ReadComponentVersion(releasePath, dll);
 		}
 
 		// v0.0.57: installedByDll used to be passed to Evaluate permanently empty, so
@@ -700,13 +694,7 @@ private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, st
 			installedByDll["nvngx_dlssnr.dll"] = ngxEntry.DLSSNR;
 		}
 		var statuses = await Task.Run(() =>
-			_overrideManifestService.Evaluate(installedByDll, channelByDll));
-
-		if (statuses.Count == 0)
-			return "";
-
-		var settings = await _settingsService.LoadAsync();
-		var lines = new List<string>();
+			_overrideManifestService.Evaluate(installedByDll, channelByDll, ngxBase));
 
 		foreach (var status in statuses)
 		{
@@ -714,21 +702,17 @@ private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, st
 			{
 				case OverrideDisposition.Superseded:
 					// The important one. Leave the newer channel DLL alone and say so plainly.
-					lines.Add($"⬆️ Override {status.DllName} v{status.OverrideVersion} superseded by " +
-							  $"v{status.ChannelVersion} — kept the newer official release");
 					_runReports.Add("Override", "warn",
 						$"{status.DllName}: channel v{status.ChannelVersion} is newer than imported v{status.OverrideVersion}");
 					break;
 
 				case OverrideDisposition.Intact:
-					lines.Add($"🔒 Override {status.DllName} v{status.OverrideVersion} still applied");
 					_runReports.Add("Override", "ok", $"{status.DllName} v{status.OverrideVersion} intact");
 					break;
 
+				case OverrideDisposition.SourceChanged:
 				case OverrideDisposition.SourceMissing:
-					lines.Add($"⚠️ Override {status.DllName} v{status.OverrideVersion} could NOT be re-applied — " +
-							  "the imported file is missing from your override library");
-					_runReports.Add("Override", "fail", $"{status.DllName}: source file missing");
+					_runReports.Add("Override", "fail", $"{status.DllName}: {status.Explanation}");
 					break;
 
 				case OverrideDisposition.NeedsReassert:
@@ -736,7 +720,6 @@ private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, st
 						string.Equals(o.DllName, status.DllName, StringComparison.OrdinalIgnoreCase));
 					if (rec == null || string.IsNullOrWhiteSpace(rec.SourcePath))
 					{
-						lines.Add($"⚠️ Override {status.DllName}: no source path recorded, cannot re-apply");
 						_runReports.Add("Override", "fail", $"{status.DllName}: no source path");
 						break;
 					}
@@ -744,7 +727,6 @@ private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, st
 					var sourceDir = Path.GetDirectoryName(rec.SourcePath);
 					if (string.IsNullOrEmpty(sourceDir))
 					{
-						lines.Add($"⚠️ Override {status.DllName}: bad source path, cannot re-apply");
 						_runReports.Add("Override", "fail", $"{status.DllName}: bad source path");
 						break;
 					}
@@ -752,22 +734,18 @@ private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, st
 					DownloadStatus = $"Re-applying override {status.DllName}...";
 					var importResult = await Task.Run(() =>
 						_localDllImportService.ImportFromFolder(
-							sourceDir, settings.NgxBasePath, staging: rec.Staging));
+							sourceDir, ngxBase, staging: rec.Staging, onlyDll: status.DllName));
 
 					// Verify it actually landed. "Called the importer" is not "the DLL is in place" —
 					// a sync that copied zero files reported success for five releases once. The
 					// question is asked once, by the result itself (Landed), not rebuilt here.
-					if (importResult.Landed)
+					if (importResult.Success && importResult.Landed)
 					{
-						lines.Add($"🔒 Override {status.DllName} v{status.OverrideVersion} re-applied " +
-								  $"({importResult.FilesWritten.Count} file(s))");
 						_runReports.Add("Override", "ok",
 							$"{status.DllName} v{status.OverrideVersion} re-applied");
 					}
 					else
 					{
-						lines.Add($"⚠️ Override {status.DllName} v{status.OverrideVersion} re-apply FAILED: " +
-								  $"{importResult.ErrorMessage ?? "no files written"}");
 						_runReports.Add("Override", "fail",
 							$"{status.DllName}: re-apply failed ({importResult.ErrorMessage ?? "0 files"})");
 					}
@@ -775,12 +753,10 @@ private async Task<string> ReassertOverridesAsync(string? dlssChannelVersion, st
 			}
 		}
 
-		return lines.Count > 0 ? string.Join("\n", lines) + "\n" : "";
 	}
 	catch (Exception ex)
 	{
-		Debug.WriteLine($"ReassertOverrides threw (non-fatal): {ex.Message}");
-		return $"⚠️ Local overrides could not be checked: {ex.Message}\n";
+		_runReports.Add("Override", "fail", $"Local overrides could not be checked: {ex.Message}");
 	}
 }
 
@@ -1584,10 +1560,9 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
         }
         catch (Exception ex)
         {
-            // A dialog that cannot open must not block the update itself.
-            Debug.WriteLine($"OneClickUpdateAll: pre-flight dialog failed ({ex.Message}) — continuing without import.");
-            importLocalDlls = false;
-            importFolder = null;
+            ThemedMessageBox.Show($"Could not open the update confirmation: {ex.Message}\n\nNothing changed. Try Update All again.",
+                "DLSS Version Toolkit", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
 
         IsUpdatingAll = true;
@@ -1620,10 +1595,8 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 		// Same write-root rule the sync/import paths use — NOT a hardcoded ProgramData literal.
 		// A local rebuild of that path was the fifth copy of the same two constants, and the
 		// writability probe below has to check the directory we will ACTUALLY write to.
-		var ngxBase = NgxPathResolver.GetWritableBase(null)
-			?? Path.Combine(
-				Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-				"NVIDIA", "NGX");
+		var settings = await _settingsService.LoadAsync();
+		var ngxBase = NgxPathResolver.GetWritableBase(settings.NgxBasePath);
 		var appDataBase = Path.Combine(
 			Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
 			"DLSSVersionToolkit");
@@ -1638,7 +1611,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 			return;
 		}
 
-		if (Directory.Exists(ngxBase) && !OperationGuard.IsDirectoryWritable(ngxBase))
+		if (string.IsNullOrEmpty(ngxBase) || !OperationGuard.IsDirectoryWritable(ngxBase))
 		{
 			ThemedMessageBox.Show(
 				"The NGX directory is not writable. Administrator access may be required.\n\n" +
@@ -1759,15 +1732,15 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 			{
 				streamlineVersion = _streamlineDownloadService.GetCachedSdkVersion();
 				DownloadStatus = $"Applying Streamline SDK v{streamlineVersion} to NGX...";
-				streamlineOp = await _streamlineDownloadService.SyncFromCachedSdkAsync(null);
-				if (streamlineOp != null && streamlineOp.Status == OperationStatus.Failed)
+				streamlineOp = await _streamlineDownloadService.SyncFromCachedSdkAsync(ngxRoot: ngxBase);
+				if (streamlineOp?.Status != OperationStatus.Completed)
 				{
-					Debug.WriteLine($"OneClickUpdateAll: Streamline NGX sync non-fatal failure: {streamlineOp.ErrorMessage}");
-					_runReports.Add("Streamline", "fail", streamlineOp.ErrorMessage ?? "sync failed");
+					_runReports.Add("Streamline", "fail", streamlineOp?.ErrorMessage ?? "No usable SDK. Try downloading it again.");
 				}
 				else
 				{
-					_runReports.Add("Streamline", "ok", $"latest v{streamlineVersion} synced");
+					_runReports.Add("Streamline", "ok", string.IsNullOrEmpty(streamlineOp.ErrorMessage)
+						? $"v{streamlineVersion} synced" : streamlineOp.ErrorMessage);
 				}
 			}
 			else
@@ -1805,8 +1778,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
             DownloadStatus = "Applying to NGX Release...";
 
             // Step 2: Sync cached SDK to NGX Release
-            var settings = await _settingsService.LoadAsync();
-            var ngxOp = await _dlssDownloadService.SyncFromCachedSdkAsync(null);
+            var ngxOp = await _dlssDownloadService.SyncFromCachedSdkAsync(ngxRoot: ngxBase);
             if (ngxOp == null || ngxOp.Status == OperationStatus.Failed)
             {
                 ThemedMessageBox.Show(
@@ -1829,8 +1801,8 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
                     "DLSS Version Toolkit", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            _runReports.Add("DLSS SDK", "ok",
-                $"v{sdkVersion} synced to NGX ({ngxOp.FilesCopied.Count} file(s))");
+            _runReports.Add("DLSS SDK", "ok", string.IsNullOrEmpty(ngxOp.ErrorMessage)
+                ? $"v{sdkVersion} synced to NGX ({ngxOp.FilesCopied.Count} file(s))" : ngxOp.ErrorMessage);
 
             // Step 2a: Import local DLLs, when the pre-flight dialog asked for it. This runs AFTER
             // the SDK sync so the user's files land on top of whatever the channel just installed,
@@ -1841,15 +1813,14 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
                 try
                 {
                     DownloadStatus = "Importing local DLLs...";
-                    var settingsForImport = await _settingsService.LoadAsync();
                     var importResult = await Task.Run(() => _localDllImportService.ImportFromFolder(
-                        importFolder!, settingsForImport.NgxBasePath, ImportToStaging));
+                        importFolder!, ngxBase, ImportToStaging));
 
                     // One predicate. The middle arm here used to be `Success && FilesWritten == 0`,
                     // which the service can no longer produce — a "success" with zero files is now
                     // a failure carrying its reason, so that branch reported nothing and hid the
                     // reason behind a generic line. Skipped detail is surfaced instead.
-                    if (!importResult.Landed)
+                    if (!importResult.Success || !importResult.Landed)
                     {
                         _runReports.Add("Local import", "warn",
                             importResult.ErrorMessage ?? $"no DLLs imported from {importFolder}");
@@ -1887,9 +1858,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
             // state via BuildAppliedOverrideLines — see v0.69. Keeping the re-assert's own
             // findings in the run report preserves the diagnostic without letting a pre-write
             // string describe post-write reality.
-            var reassertFindings = await ReassertOverridesAsync(sdkVersion, streamlineVersion);
-            if (!string.IsNullOrWhiteSpace(reassertFindings))
-                _runReports.Add("Override", "ok", reassertFindings.Replace("\n", " ").Trim());
+            await ReassertOverridesAsync(ngxBase, ngxOp.TargetPath);
 
             DownloadStatus = "Applying to AnWave...";
 
@@ -1911,15 +1880,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 
             if (!string.IsNullOrEmpty(anWaveTarget) && Directory.Exists(anWaveTarget))
             {
-                // Use the SAME NGX base that Step 2 synced into. SyncFromCachedSdkAsync always
-                // writes to %ProgramData%\NVIDIA\NGX (ngxBase below), so a custom-but-stale
-                // settings.NgxBasePath would point AnWave at a folder with no freshly-synced
-                // NGX_Release versions -> "Could not locate NGX Release DLL folder". Prefer the
-                // configured path only when it actually exists, otherwise fall back to ngxBase.
-                var anWaveNgxSource = (!string.IsNullOrEmpty(settings.NgxBasePath) && Directory.Exists(settings.NgxBasePath))
-                    ? settings.NgxBasePath
-                    : ngxBase;
-                var anWaveOp = await _anWaveAutoService.AutoApplyAsync(anWaveTarget, anWaveNgxSource, null);
+                var anWaveOp = await _anWaveAutoService.AutoApplyAsync(anWaveTarget, ngxBase, null);
                 if (anWaveOp.FailedFiles.Count > 0)
                     _runReports.Add("AnWave", "warn",
                         $"{anWaveOp.FailedFiles.Count} DLL(s) skipped: " + string.Join("; ", anWaveOp.FailedFiles));
@@ -1950,7 +1911,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
                     // even when the sync FAILED — which hid the bin\x64 doubling bug for 5 releases.
                     var slLine =
                         string.IsNullOrEmpty(streamlineVersion) ? "ℹ️ Streamline SDK: not updated (offline or unavailable)\n"
-                        : streamlineOp == null || streamlineOp.Status == OperationStatus.Failed
+                        : streamlineOp?.Status != OperationStatus.Completed
                             ? $"⚠️ Streamline SDK: v{streamlineVersion} downloaded but NGX sync FAILED: {streamlineOp?.ErrorMessage ?? "no cached zip"}\n"
                         : streamlineOp.FilesCopied.Count > 0
                             ? $"✅ Streamline SDK: v{streamlineVersion} synced ({streamlineOp.FilesCopied.Count} files)\n"
@@ -2005,10 +1966,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 				anWaveTarget = setupResult.InstalledPath;
 
 				// Apply NGX DLLs to AnWave folder — use the same NGX base Step 2 synced into.
-				var anWaveNgxSource = (!string.IsNullOrEmpty(settings.NgxBasePath) && Directory.Exists(settings.NgxBasePath))
-					? settings.NgxBasePath
-					: ngxBase;
-				var anWaveOp = await _anWaveAutoService.AutoApplyAsync(anWaveTarget!, anWaveNgxSource, null);
+				var anWaveOp = await _anWaveAutoService.AutoApplyAsync(anWaveTarget!, ngxBase, null);
 
 				var ngxFiles = BulletList(ngxOp.FilesCopied, "(no files needed)");
 				var ngxStatus = ngxOp.FilesCopied.Count > 0
@@ -2168,14 +2126,12 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 
             // Update version info after scan
             var ngxRelease = result.Sources.FirstOrDefault(s => s.Source == "NGX_Release");
-            if (ngxRelease != null && DllVersionReader.IsReportedVersion(ngxRelease.DLSS))
+            CurrentDlssVersion = ngxRelease?.DLSS switch
             {
-                CurrentDlssVersion = ngxRelease.DLSS;
-            }
-            else
-            {
-                CurrentDlssVersion = "Not installed";
-            }
+                NgxConfigParser.VersionUnreadable => NgxConfigParser.VersionUnreadable,
+                var version when DllVersionReader.IsReportedVersion(version) => version!,
+                _ => "Not installed"
+            };
 
             // Streamline hero value (v0.0.40: NEWEST known wins, not scanned-first). A stale
             // manually-extracted SDK folder in ~/Downloads used to shadow a newer cached
@@ -2192,6 +2148,11 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
             // 2.12.0 sat on GitHub).
             string? slLatest = null;
             var feedProblems = new List<string>();
+            // The SDK lists and OTA manifest are independent. Keep the two OTA reads
+            // in order so the second one uses the first one's channel cache.
+            var dlssReleases = _dlssDownloadService.GetAvailableReleasesAsync();
+            var streamlineOta = _otaService.GetNewestAsync(
+                "sl_sdk_0", _settingsService.GetCached().IncludePreReleaseChannel);
             try
             {
                 var slReleases = await _streamlineDownloadService.GetAvailableReleasesAsync();
@@ -2214,8 +2175,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
             // the OTA channel served 2.12.128.
             try
             {
-                var otaSl = await _otaService.GetNewestAsync(
-                    "sl_sdk_0", _settingsService.GetCached().IncludePreReleaseChannel);
+                var otaSl = await streamlineOta;
                 if (otaSl != null && (slLatest == null || _versionComparer.IsNewer(otaSl.Version, slLatest)))
                 {
                     slLatest = otaSl.Version;
@@ -2276,7 +2236,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
             DlssLatestSource = "";
             try
             {
-                var releases = await _dlssDownloadService.GetAvailableReleasesAsync();
+                var releases = await dlssReleases;
                 latestAvailable = releases
                     .Where(r => !string.IsNullOrWhiteSpace(r.DownloadUrl))
                     .Select(r => r.Version)
@@ -2718,7 +2678,7 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
         try
         {
             // Backups live where writes went — same rule, not a local ProgramData literal.
-            var ngxBase = NgxPathResolver.GetWritableBase(null);
+            var ngxBase = NgxPathResolver.GetWritableBase(_settingsService.GetCached().NgxBasePath);
             if (string.IsNullOrEmpty(ngxBase))
             {
                 ThemedMessageBox.Show("Could not locate a writable NVIDIA NGX directory.", "NGX Backups",

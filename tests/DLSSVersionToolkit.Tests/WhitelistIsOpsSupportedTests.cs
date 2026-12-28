@@ -69,6 +69,21 @@ public class WhitelistIsOpsSupportedTests
     }
 
     [Fact]
+    public void ReorderedFields_DoNotBorrowAnotherGamesCmsId()
+    {
+        const string json = """
+        {"Applications":[
+          {"LocalId":1,"Application":{"CmsId":12,"DisplayName":"One","IsOpsSupported":true}},
+          {"Application":{"CmsId":0,"DisplayName":"Two","IsOpsSupported":false},"LocalId":2},
+          {"Application":{"IsOpsSupported":false,"DisplayName":"Three","CmsId":34},"LocalId":3}
+        ]}
+        """;
+        var updated = WhitelistService.FlipIsOpsSupported(json, out var flipped);
+        Assert.Equal("Three", Assert.Single(flipped));
+        Assert.Equal(json.Replace("false,\"DisplayName\":\"Three\"", "true,\"DisplayName\":\"Three\""), updated);
+    }
+
+    [Fact]
     public void FlipIsOpsSupported_HandlesWhitespaceAndNoEntries()
     {
         // Pretty-printed variant must still match.

@@ -1,4 +1,4 @@
-<picture><img src="docs/brand/github-header.png" alt="DLSS Version Toolkit: Keeps DLSS up to date" width="1280"></picture>
+<a href="https://scubalabs.pages.dev/"><picture><img src="docs/brand/github-header.png" alt="DLSS Version Toolkit: Keeps DLSS up to date. An orange glass arrow points up from a tray." width="1280"></picture></a>
 
 # DLSS Version Toolkit
 
@@ -7,16 +7,17 @@ Check the installed NVIDIA DLSS versions on Windows before you update a DLL or c
 **After Update All, check the run report.** The toolkit skips missing or invalid profiles, and the driver can reject a preset. The report shows which steps ran and which were skipped.
 
 <p align="center">
-  <img src="docs/main-window.png" alt="The dashboard of DLSS Version Toolkit" width="900" />
+  <img src="docs/main-window.png" alt="An earlier version of the DLSS Version Toolkit dashboard" width="900" /><br>
+  <em>Earlier version. The current dashboard has separate preset controls and a DLSSNR column.</em>
 </p>
 
 <p align="center">
-  <a href="https://github.com/scubamount/dlss-version-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/scubamount/dlss-version-toolkit?style=flat-square&labelColor=080B0D&color=282D32&label=latest" alt="Latest Release"></a>
-  <a href="https://github.com/scubamount/dlss-version-toolkit/releases"><img src="https://img.shields.io/github/downloads/scubamount/dlss-version-toolkit/total?style=flat-square&labelColor=080B0D&color=282D32" alt="Downloads"></a>
-  <a href="https://github.com/scubamount/dlss-version-toolkit/stargazers"><img src="https://img.shields.io/github/stars/scubamount/dlss-version-toolkit?style=social" alt="Stars"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-282D32?style=flat-square&labelColor=080B0D" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-282D32?style=flat-square&labelColor=080B0D" alt="Platform">
-  <img src="https://img.shields.io/badge/.NET-9.0-282D32?style=flat-square&labelColor=080B0D" alt=".NET 9">
+  <a href="https://github.com/scubamount/dlss-version-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/scubamount/dlss-version-toolkit?style=flat-square&labelColor=12181B&color=3D474D&label=latest" alt="Latest Release"></a>
+  <a href="https://github.com/scubamount/dlss-version-toolkit/releases"><img src="https://img.shields.io/github/downloads/scubamount/dlss-version-toolkit/total?style=flat-square&labelColor=12181B&color=3D474D" alt="Downloads"></a>
+  <a href="https://github.com/scubamount/dlss-version-toolkit"><img src="https://img.shields.io/github/stars/scubamount/dlss-version-toolkit?style=flat-square&labelColor=12181B&color=3D474D" alt="Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3D474D?style=flat-square&labelColor=12181B" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3D474D?style=flat-square&labelColor=12181B" alt="Platform">
+  <img src="https://img.shields.io/badge/.NET-9.0-3D474D?style=flat-square&labelColor=12181B" alt=".NET 9">
 </p>
 
 <p align="center">
@@ -35,13 +36,12 @@ Check the installed NVIDIA DLSS versions on Windows before you update a DLL or c
 **DLSS Version Toolkit** updates NVIDIA DLSS DLLs on Windows and lets you
 apply render presets to driver profiles.
 
-> **Pick your presets → click Update All → restart your game.** The toolkit scans every place DLSS
-> lives on your system (NGX Release, the driver's OTA/staged versions, Streamline, and AnWave),
-> finds the newest build of each DLL (Super Resolution, Frame Generation, Ray Reconstruction,
-> DeepDVC, DLSSNR), downloads the latest official Streamline and DLSS SDKs, syncs those DLLs into NGX
-> Release (and mirrors them to AnWave), whitelists the NVIDIA App so it stops reverting your
-> choice, unlocks games it marks "not supported", and tries to write your presets to the selected driver profiles.
-> It also updates itself.
+> **Close your game → pick your presets → click Update All → restart your game.** The toolkit
+> checks NGX Release, the driver's OTA and staging folders, Streamline and AnWave. It compares
+> Super Resolution, Frame Generation, Ray Reconstruction, DeepDVC and DLSSNR where present.
+> Update All syncs the DLLs supplied by NVIDIA's SDKs to the shared NGX installation and mirrors
+> them to AnWave. It does not search and replace DLLs in each game's folder. It also changes
+> NVIDIA App override flags and tries to write your presets to the base profile and all game profiles.
 
 It is one `.exe` file and has no installer.
 
@@ -74,6 +74,15 @@ dotnet publish src/DLSSVersionToolkit/DLSSVersionToolkit.csproj --configuration 
 **Requirements:** Windows 10 (1903+) or 11 · NVIDIA GPU with DLSS support · NVIDIA App with
 DLSS override enabled.
 
+### Check without updating
+
+Click **Rescan** and read **Installed versions**. The five NGX columns are DLSS
+(Super Resolution), Frame Gen, DLSSD (Ray Reconstruction), DLSS NR and DeepDVC.
+The toolkit checks NGX, AnWave and Streamline locations, not every game folder.
+A dash means the file is missing. `Unknown` means the file is there but the toolkit
+cannot read its version.
+A version is not proof of who signed the file. **Update All** makes changes.
+
 ---
 
 ## What It Does
@@ -81,7 +90,7 @@ DLSS override enabled.
 | Action | What happens |
 |---|---|
 | **Update All** | The one button, with a pre-flight dialog that confirms the run and can import local DLLs before anything starts. Then: whitelist → unlock "not supported" games → apply presets to driver profiles → download Streamline + DLSS SDK → sync to NGX Release → import/re-assert local overrides → set up or update AnWave. A run-report drawer names every step's outcome, including what was skipped and why |
-| **Override Presets** | Separate **DLSS-SR**, **DLSS-RR** and **DLSS-FG** preset pickers (Default, A–M, or Latest) for the base profile, with an option to target all game profiles |
+| **Override Presets** | Separate **DLSS-SR**, **DLSS-RR** and **DLSS-FG** preset pickers (Default, A–M, or Latest) for the base profile and all game profiles |
 | **Reset all overrides…** | Puts back what the toolkit changed: driver preset and frame-generation settings return to their pre-toolkit values on each profile (NVIDIA's default where nothing was set). The first Reset after upgrading from v0.76 or earlier cannot tell earlier toolkit writes from your own, so it returns every game profile to NVIDIA's default (the dialog says so); later Resets are exact. `nvngx_config.txt` and the DLSS indicator return to their recorded baseline. The current config is backed up first. DLL files in the NGX folder are not removed |
 | **Frame Generation control** | DLSS-FG **mode** (Don't change / Off / Fixed / Auto / Dynamic) and **multiplier** (2x–6x). Your selections persist between launches |
 | **Import Local DLLs** | Have a DLL that Update All does not find, for example from the folder of a game? Import loose `nvngx_*.dll` files directly. The toolkit records them in an override manifest so Update All preserves them instead of silently overwriting them, and re-applies them after every sync unless an official release supersedes them |
@@ -104,7 +113,7 @@ from a folder name, a sidecar config, or the version an update *intended* to ins
 `nvngx_package_config.txt` the driver writes is treated as activation state only; it goes stale
 the moment a DLL is swapped.
 
-Three status codes, and they mean different things:
+A version number and three status codes:
 
 | Cell shows | Meaning |
 |---|---|
@@ -117,11 +126,9 @@ Three status codes, and they mean different things:
 
 - **GitHub**: NVIDIA's published SDK releases (`NVIDIA/DLSS`, `NVIDIA-RTX/Streamline`). This is
   what a developer builds against.
-- **OTA**: NVIDIA's NGX production update channel, the one the driver itself pulls from. It
-  usually runs ahead of GitHub (for example DLSS 310.7.128 via OTA while GitHub's newest release
-  was 310.7.0), which is why a version here can legitimately be higher than the latest GitHub tag.
-- **OTA pre-release**: NVIDIA's staging channel, consulted by default since v0.73. It runs ahead
-  of production again (310.9.0 / Streamline 2.14.0 while production served 310.7.128 / 2.12.128).
+- **OTA**: NVIDIA's production update channel. The version the driver gets can be
+  newer or older than the latest GitHub release.
+- **OTA pre-release**: NVIDIA's staging channel, checked by default since v0.73.
 
 All three feeds are consulted out of the box, because the question this tool answers is "what
 versions exist?" and an answer that silently omits one is wrong. Staging builds are real, published
@@ -152,8 +159,8 @@ passes), but no part of the app calls it. Until it ships, these two settings cha
 > ships it yet (as of 2026-08 it comes out of game builds), so the workflow is: extract
 > `nvngx_dlssnr.dll` from the game, drop it in your import folder, run **Import Local DLLs**. It
 > lands in the NGX model tree, gets a manifest record, survives Update All (NR imports are never
-> marked superseded, since no download channel can supersede them), and AnWave mirrors it when
-> present. What the tool does NOT do is write a driver NR-override config section. The driver's
+> marked superseded). AnWave mirrors a loose NR DLL in NGX Release, not the renamed import.
+> The toolkit does NOT write a driver NR-override config section. The driver's
 > DLSS-NR override entries (present in 610.xx drivers, and NVIDIA's own profile entries name a
 > "DLSS-NR Streamline Override") are not yet functional, so loading NR still depends on what the
 > game build itself does or a per-game placement.
@@ -162,7 +169,7 @@ passes), but no part of the app calls it. Until it ships, these two settings cha
 
 ## How It Works
 
-NVIDIA DLSS DLLs live in several places. The toolkit scans, compares, and syncs all of them:
+The toolkit reads versions from these sources. Update All writes to NGX Release and AnWave:
 
 | Source | What it is | Managed by |
 |---|---|---|
@@ -185,19 +192,17 @@ NVIDIA DLSS DLLs live in several places. The toolkit scans, compares, and syncs 
 1. **Pre-flight**: a dialog confirms the run and optionally lets you pick a folder of local DLLs to import as part of it. After you confirm, the toolkit checks the network (only needed when no SDK is cached), ≥500 MB free disk and a writable NGX folder
 2. **Whitelist**: removes the NVIDIA App override restrictions that otherwise revert your choice
 3. **Unlock**: flips `IsOpsSupported` on games the NVIDIA App reports as "not supported" (backs up `ApplicationStorage.json` first)
-4. **Preset sweep**: tries to write your SR / RR / FG presets, FG mode and multiplier to the base profile and, if selected, all game profiles. It skips missing or invalid profiles. Each feature is handled on its own: a feature left at Default is not written at all, so overrides you set in the NVIDIA App for it stay as they are. The step runs whenever any one of the three has a preset. Profiles the driver refuses are counted and reported
+4. **Preset sweep**: tries to write your SR / RR / FG presets, FG mode and multiplier to the base profile and all game profiles. It skips missing or invalid profiles. Each feature is handled on its own: a feature left at Default is not written at all, so overrides you set in the NVIDIA App for it stay as they are. The step runs whenever any one of the three has a preset. Profiles the driver refuses are counted and reported
 5. **Streamline**: downloads the Streamline SDK (size-verified) and syncs it to NGX first: it is the comprehensive source, carrying Frame Generation, Ray Reconstruction and DeepDVC DLLs
 6. **DLSS SDK**: downloads the latest official SDK from NVIDIA/DLSS (skipped if cached) and lays its newer Super Resolution DLL on top
 7. **Sync**: copies to NGX Release with a verified backup + automatic rollback; if the version is unchanged but any canonical component DLL that the source actually provides is missing, it is recreated
 8. **Local overrides**: imports from the pre-flight selection, then re-asserts previously-imported DLLs unless the channel has shipped something newer
 9. **AnWave**: installs it if missing, then applies the updated DLLs
 
-Whitelist, unlock, presets, local overrides and AnWave are non-fatal: a failure lands in the
-completion summary and the run-report drawer, and the run continues. Five conditions stop the run
-before anything is synced, because continuing would install nothing or leave NGX half-written: no
-network with no cached SDK, less than 500 MB free, an NGX folder that is not writable, a DLSS SDK
-download that failed with no cached copy, and an NGX sync that failed or was rolled back. The
-steps after the stop point (local import, re-assert, AnWave) do not run.
+If the pre-flight checks fail, no settings or DLLs change. A later failure to get a usable DLSS SDK
+or to sync it stops the remaining steps. NVIDIA App flags, driver profiles and the earlier Streamline
+sync may already have changed. An NGX backup restores the release folder, not the driver profiles,
+NVIDIA App files, imported models or AnWave. Check the run report for skipped and failed steps.
 
 > After applying, **fully restart your game** (not just to the menu). The on-screen DLSS
 > indicator overlay appears in the **bottom-left** corner of supported games.
@@ -214,12 +219,12 @@ Defense-in-depth for every file operation:
   `Disable_*_Override` flags in `ApplicationStorage.json` and `fingerprint.db`, and Reset does not
   restore them
 - **Pre-flight checks**: network, disk space, and write access verified before any download or sync
-- **PE header verification**: DLLs checked for valid MZ/PE signatures before copy
+- **PE header verification**: checks the MZ and PE markers and x64 machine type before copy. This is not a publisher signature check.
 - **Post-copy validation**: file sizes verified after copy to catch truncated binaries; a copy that fails verification is deleted and reported, never counted as applied
 - **Local import integrity**: imported DLLs recorded with SHA-256 hashes; the manifest re-verifies the bytes on disk, so out-of-app edits are detected
-- **Backup + rollback**: backups validated before any change; restored automatically on failure
+- **Backup + rollback**: each NGX Release sync makes a backup before copying and attempts a restore if copying fails. Close any running games before restoring.
 - **Long path support**: backup copies over 240 chars use the `\\?\` prefix
-- **SharpCompress 0.49.1**: includes the fix for CVE-2026-44788 (directory traversal in `WriteToDirectory`, fixed in 0.48.0); OSV lists no advisory for 0.49.1
+- **SharpCompress 0.50.11**: includes the fix for CVE-2026-44788 in `WriteToDirectory` (fixed in 0.48.0)
 
 The in-app auto-updater is opt-out, never silent: it downloads a size-verified exe whose
 published `.sha256` checksum must match, swaps it in place with rollback on failure, and prompts
@@ -294,3 +299,5 @@ NvAPIWrapper.Net (DRS preset overrides) · SharpCompress.
 [Apache License 2.0](LICENSE). See the [NOTICE](NOTICE) file for attribution requirements.
 
 Built and maintained by scubamount.
+
+The code is open under the Apache License 2.0. The Scuba Labs name, signs, pictures, films and design are not part of that license.

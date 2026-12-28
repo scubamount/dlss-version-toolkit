@@ -86,6 +86,11 @@ public class StreamlineOverrideTests
             var common = Assert.Single(installed, i => i.ComponentDir == "sl_common_0");
             Assert.Equal("2.12.0", common.Version);   // newest wins, decoded from folder name
             Assert.DoesNotContain(installed, i => i.ComponentDir == "sl_interposer_0");
+
+            File.Move(Path.Combine(newer, "160_E658703.dll"), Path.Combine(older, "160_E658703.dll"));
+            var fallback = Assert.Single(StreamlineOverrideService.InstalledPlugins(ngx.FullName));
+            Assert.Equal("sl_common_0", fallback.ComponentDir);
+            Assert.Equal("2.11.0", fallback.Version);
         }
         finally
         {

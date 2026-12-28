@@ -115,7 +115,7 @@ public class NgxPackedVersionTests
             @"C:\NGX\versions\310.9.0.0",
         };
 
-        var ordered = NgxScanner.OrderVersionFoldersNewestFirst(folders)
+        var ordered = NgxScanner.OrderVersionFoldersNewestFirst(folders.Select(HostPath))
             .Select(Path.GetFileName)
             .ToArray();
 
@@ -152,6 +152,8 @@ public class NgxPackedVersionTests
 
     // ---- model-tree layout, byte-for-byte against the log --------------------------------
 
+    private static string HostPath(string loggedPath) => loggedPath.Replace('\\', Path.DirectorySeparatorChar);
+
     /// <summary>
     /// These exact paths appear in the observed glom log. If this test drifts, we are no longer
     /// writing where the driver reads.
@@ -164,19 +166,19 @@ public class NgxPackedVersionTests
     public void GetComponentFilesDir_MatchesObservedStagingPaths(string component, string packed, string expected)
     {
         var actual = NgxModelLayout.GetComponentFilesDir(
-            @"C:\ProgramData\NVIDIA\NGX", component, packed, staging: true);
+            HostPath(@"C:\ProgramData\NVIDIA\NGX"), component, packed, staging: true);
 
-        Assert.Equal(expected, actual);
+        Assert.Equal(HostPath(expected), actual);
     }
 
     [Fact]
     public void GetComponentFilesDir_ProductionOmitsStagingSegment()
     {
         var actual = NgxModelLayout.GetComponentFilesDir(
-            @"C:\ProgramData\NVIDIA\NGX", "dlss", "20318080", staging: false);
+            HostPath(@"C:\ProgramData\NVIDIA\NGX"), "dlss", "20318080", staging: false);
 
-        Assert.Equal(@"C:\ProgramData\NVIDIA\NGX\models\dlss\versions\20318080\files", actual);
-        Assert.DoesNotContain(@"\Staging\", actual);
+        Assert.Equal(HostPath(@"C:\ProgramData\NVIDIA\NGX\models\dlss\versions\20318080\files"), actual);
+        Assert.DoesNotContain(HostPath(@"\Staging\"), actual);
     }
 
     /// <summary>

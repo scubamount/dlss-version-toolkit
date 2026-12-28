@@ -121,6 +121,18 @@ public class OtaCacheScannerTests : IDisposable
     /// planted NR payload must be ignored, and its absence is normal rather than an error.
     /// </summary>
     [Fact]
+    public void LocalNrIsVisibleOnlyWhenImportedAndPresent()
+    {
+        var scanner = new OtaCacheScanner();
+        var record = new DLSSVersionToolkit.Core.Models.OverrideRecord { DllName = "nvngx_dlssnr.dll", PackedFolder = "20318080" };
+        Assert.Empty(scanner.Harvest(_root, localNr: record));
+        Plant("dlssnr", record.PackedFolder, "160_E658700.bin");
+        var local = Assert.Single(scanner.ToEntries(scanner.Harvest(_root, localNr: record)));
+        Assert.Equal("Local import", local.Source);
+        Assert.Equal(NgxConfigParser.VersionUnreadable, local.DLSSNR);
+    }
+
+    [Fact]
     public void Harvest_IgnoresDlssnr_WhichTheOtaChannelDoesNotCarry()
     {
         Plant("dlssnr", "20318080", "160_E658700.bin");

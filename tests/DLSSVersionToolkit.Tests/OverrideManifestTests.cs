@@ -97,6 +97,22 @@ public class OverrideManifestTests
     // --- The disposition decision -------------------------------------------------------------
 
     [Fact]
+    public void ReplacedSource_IsNotTheRecordedOverride()
+    {
+        var (svc, root) = NewService();
+        try
+        {
+            var dll = WriteFakeDll(root, "nvngx_dlssnr.dll");
+            svc.RecordImport("nvngx_dlssnr.dll", "310.7.128.0", dll, "20318080", false);
+            File.WriteAllText(dll, "a different build");
+            var status = Assert.Single(svc.Evaluate(new Dictionary<string, string?>(), new Dictionary<string, string?>()));
+            Assert.Equal(OverrideDisposition.SourceChanged, status.Disposition);
+            Assert.Contains("changed", status.Explanation, StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void ChannelNewerThanOverride_IsSuperseded_NotReasserted()
     {
         // RED ARM. A naive implementation re-asserts whenever the bytes no longer match, which

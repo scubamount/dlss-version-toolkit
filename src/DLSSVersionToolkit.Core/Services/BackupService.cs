@@ -5,7 +5,7 @@ using DLSSVersionToolkit.Core.Models;
 
 public interface IBackupService
 {
-	string? CreateBackup(string releaseFolderPath, string versionsParentPath);
+	string? CreateBackup(string releaseFolderPath, string versionsParentPath, bool deferCleanup = false);
 	bool RestoreBackup(string backupPath, string releaseFolderPath);
 	/// <summary>Deletes backups beyond the newest <paramref name="keepCount"/>; returns how many were removed.</summary>
 	int CleanupOldBackups(string versionsParentPath, int keepCount = BackupService.DefaultKeepCount);
@@ -26,8 +26,7 @@ public class BackupService : IBackupService
 
     /// <summary>
     /// Backups retained per versions parent. ONE definition: the interface default and the
-    /// producer both read it. Every producer (both sync paths, the restore safety copy) prunes
-    /// through CreateBackup, so this is the only number that governs backup disk growth.
+    /// producer both read it. A manual restore prunes only after it has used the selected backup.
     /// </summary>
     public const int DefaultKeepCount = 10;
 
@@ -46,7 +45,7 @@ public class BackupService : IBackupService
             foreach (var dir in Directory.GetDirectories(versionsParentPath, $"{BackupPrefix}*", SearchOption.TopDirectoryOnly))
             {
                 var stamp = System.IO.Path.GetFileName(dir).Substring(BackupPrefix.Length);
-                if (DateTime.TryParseExact(stamp, "yyyyMMdd-HHmmss", null,
+                if (DateTime.TryParseExact(stamp, ["yyyyMMdd-HHmmss", "yyyyMMdd-HHmmss-fffffff"], null,
                         System.Globalization.DateTimeStyles.None, out var ts))
                     result.Add(new BackupEntry(dir, ts, CountFiles(dir)));
             }
@@ -61,7 +60,7 @@ public class BackupService : IBackupService
     /// </summary>
     private static readonly string[] DllNames = UpgradeService.NgxDllNames;
 
-    public string? CreateBackup(string releaseFolderPath, string versionsParentPath)
+    public string? CreateBackup(string releaseFolderPath, string versionsParentPath, bool deferCleanup = false)
     {
         if (string.IsNullOrEmpty(releaseFolderPath) || string.IsNullOrEmpty(versionsParentPath))
             return null;
@@ -80,12 +79,8 @@ public class BackupService : IBackupService
             return null;
         }
 
-        var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var backupName = $"{BackupPrefix}{timestamp}";
-        var backupPath = Path.Combine(versionsParentPath, backupName);
-
-        if (Directory.Exists(backupPath))
-            return null;
+        // The two SDK syncs often run in the same second. Publish only complete snapshots.
+        var backupPath = Path.Combine(versionsParentPath, $"{BackupPrefix}{Guid.NewGuid():N}.partial");
 
         var sourceFileCount = CountFiles(releaseFolderPath);
         if (sourceFileCount == 0)
@@ -106,16 +101,11 @@ public class BackupService : IBackupService
                 return null;
             }
 
-            // Retention lives with the producer (v0.66). CleanupOldBackups existed since the
-            // backups feature and had ZERO callers: every sync and every restore-safety copy
-            // added a folder and nothing ever removed one. Pruning here — after the new backup
-            // is verified, so it is the newest and never its own victim — covers all producers
-            // through the one method they all call.
-            var pruned = CleanupOldBackups(versionsParentPath);
-            if (pruned > 0)
-                Debug.WriteLine($"CreateBackup: pruned {pruned} backup(s) beyond the newest {DefaultKeepCount}");
-
-            return backupPath;
+            var snapshot = Path.Combine(versionsParentPath, $"{BackupPrefix}{DateTime.Now:yyyyMMdd-HHmmss-fffffff}");
+            Directory.Move(backupPath, snapshot);
+            if (!deferCleanup)
+                CleanupOldBackups(versionsParentPath);
+            return snapshot;
         }
         catch (Exception ex)
         {
@@ -131,72 +121,51 @@ public class BackupService : IBackupService
         if (string.IsNullOrEmpty(backupPath) || string.IsNullOrEmpty(releaseFolderPath))
             return false;
 
-        if (!Directory.Exists(backupPath))
+        var expectedCount = CountFiles(backupPath);
+        if (expectedCount == 0)
             return false;
 
-        // Swap discipline (same pattern as AppUpdateService): rename the current folder aside
-        // FIRST, copy the backup into place, and only delete the old state once the new copy
-        // verified. The old delete-then-copy could truncate the release folder mid-failure —
-        // if the copy died, the current DLLs were already gone. Renaming is atomic and
-        // reversible, so a failed restore always leaves the previous state recoverable.
-        var asidePath = releaseFolderPath + NgxScanner.RestoreAsideSuffix;
-        var failed = false;
+        // Stage the entire restore before moving the active release. A previous interrupted
+        // restore may have left the only good copy in a sibling ending in .restoring.
+        var prefix = releaseFolderPath + "." + Guid.NewGuid().ToString("N");
+        var staged = prefix + ".new" + NgxScanner.RestoreAsideSuffix;
+        var aside = prefix + NgxScanner.RestoreAsideSuffix;
         try
         {
-            // 1. Move the current release folder aside (atomic, cheap).
-            if (Directory.Exists(releaseFolderPath))
-            {
-                if (Directory.Exists(asidePath))
-                    Directory.Delete(asidePath, true);
-                Directory.Move(releaseFolderPath, asidePath);
-            }
+            CopyDirectory(EnsureLongPathSupport(backupPath), EnsureLongPathSupport(staged));
+            if (CountFiles(staged) != expectedCount)
+                return false;
 
-            // 2. Copy the backup into the release location.
+            if (Directory.Exists(releaseFolderPath))
+                Directory.Move(releaseFolderPath, aside);
             try
             {
-                var effectiveSource = EnsureLongPathSupport(backupPath);
-                var effectiveDest = EnsureLongPathSupport(releaseFolderPath);
-                CopyDirectory(effectiveSource, effectiveDest);
+                Directory.Move(staged, releaseFolderPath);
             }
             catch
             {
-                failed = true;
+                if (Directory.Exists(aside)) Directory.Move(aside, releaseFolderPath);
+                throw;
             }
 
-            // 3. Verify the copy actually landed with the expected file count.
-            var restoredFileCount = CountFiles(releaseFolderPath);
-            if (failed || restoredFileCount == 0)
-            {
-                // Roll back: put the old state back.
-                if (Directory.Exists(asidePath))
-                {
-                    if (Directory.Exists(releaseFolderPath))
-                        Directory.Delete(releaseFolderPath, true);
-                    Directory.Move(asidePath, releaseFolderPath);
-                }
-                return false;
-            }
-
-            // 4. Success — the old state can go.
-            if (Directory.Exists(asidePath))
-            {
-                try { Directory.Delete(asidePath, true); }
-                catch (Exception ex_d) { Debug.WriteLine($"RestoreBackup: cleanup of old state failed ({ex_d.Message})"); }
-            }
+            DeleteTemporaryFolder(aside);
             return true;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"RestoreBackup: error: {ex.Message}");
-            // Last-ditch rollback of the rename itself.
-            try
-            {
-                if (Directory.Exists(asidePath) && !Directory.Exists(releaseFolderPath))
-                    Directory.Move(asidePath, releaseFolderPath);
-            }
-            catch (Exception ex_r) { Debug.WriteLine($"RestoreBackup: rollback of rename failed ({ex_r.Message})"); }
+            Debug.WriteLine($"RestoreBackup: {ex.Message}");
             return false;
         }
+        finally
+        {
+            DeleteTemporaryFolder(staged);
+        }
+    }
+
+    private static void DeleteTemporaryFolder(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, true); }
+        catch (Exception ex) { Debug.WriteLine($"RestoreBackup: could not clean up {path}: {ex.Message}"); }
     }
 
     public int CleanupOldBackups(string versionsParentPath, int keepCount = DefaultKeepCount)
@@ -239,7 +208,7 @@ public class BackupService : IBackupService
     {
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
             return path;
-        if (path.Length >= 240)
+        if (OperatingSystem.IsWindows() && path.Length >= 240)
             return @"\\?\" + path;
         return path;
     }

@@ -18,7 +18,7 @@ public class NgxScanner : INgxScanner
 {
     private readonly INgxConfigParser _configParser;
 
-    public const string ReleaseSubPath = @"models\dlss_override\versions";
+    public static readonly string ReleaseSubPath = Path.Combine("models", "dlss_override", "versions");
 
     /// <summary>
     /// Prefix of the backup folders <see cref="BackupService"/> creates as siblings of the
@@ -63,7 +63,7 @@ public class NgxScanner : INgxScanner
     public static IEnumerable<string> OrderVersionFoldersNewestFirst(IEnumerable<string> folderPaths) =>
         folderPaths.OrderByDescending(p =>
             NgxModelLayout.ParseVersionFolderName(Path.GetFileName(p)) ?? new Version(0, 0));
-    private static readonly string StagingSubPath = @"Staging\models\dlss_override\versions";
+    private static readonly string StagingSubPath = Path.Combine("Staging", ReleaseSubPath);
 
     public NgxScanner(INgxConfigParser configParser)
     {

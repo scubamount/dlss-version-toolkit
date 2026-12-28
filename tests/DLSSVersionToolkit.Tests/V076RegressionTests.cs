@@ -64,6 +64,25 @@ public class V076RegressionTests : IDisposable
     }
 
     [Fact]
+    public async Task RejectedMainDll_DoesNotActivateOrCopyItsPackage()
+    {
+        var version = Directory.CreateDirectory(Path.Combine(_root, NgxScanner.ReleaseSubPath, "310.9.0"));
+        File.WriteAllText(Path.Combine(version.FullName, "nvngx_dlss.dll"), "MZ");
+        File.WriteAllText(Path.Combine(version.FullName, "nvngx_package_config.txt"), "dlss, 310.9.0");
+        var target = Directory.CreateDirectory(Path.Combine(_root, "AnWave"));
+        var previous = Path.Combine(target.FullName, "nvngx_dlss.dll");
+        File.WriteAllText(previous, "working");
+        Directory.CreateDirectory(Path.Combine(target.FullName, "nvngx_package_config.txt"));
+
+        var result = await new AnWaveAutoService().AutoApplyAsync(target.FullName, _root);
+        Assert.False(result.Success);
+        Assert.False(result.ConfigWritten);
+        Assert.Contains("nvngx_dlss.dll", result.ErrorMessage);
+        Assert.Empty(result.FilesCopied);
+        Assert.Equal("working", File.ReadAllText(previous));
+    }
+
+    [Fact]
     public void ZipHasX64Bin_AcceptsX64_RejectsArm64Only()
     {
         var x64 = Zip("x64.zip", ("bin/x64/nvngx_dlss.dll", Pe(OperationGuard.MachineAmd64)));
@@ -82,6 +101,20 @@ public class V076RegressionTests : IDisposable
             ("other/bin/x64/nvngx_dlss.dll", Pe(0xAA64)),
             ("bin/x64/nvngx_dlss.dll", Pe(OperationGuard.MachineAmd64)));
         Assert.True(StreamlineDownloadService.ZipHasX64Bin(mixed));
+    }
+
+    [Fact]
+    public void DamagedSdk_DoesNotDisplaceTheUsableCache()
+    {
+        var sdk = new DlssDownloadService(_root);
+        var good = Zip("dlss-sdk-310.7.0.zip", ("DLSS/bin/Win64/nvngx_dlss.dll", Pe(OperationGuard.MachineAmd64)));
+        Zip("dlss-sdk-310.8.0.zip", ("bin/x64/nvngx_dlss.dll", Pe(0xAA64)));
+        Zip("dlss-sdk-310.9.0.zip", ("readme.txt", "unrelated"u8.ToArray()));
+        File.WriteAllText(Path.Combine(_root, "dlss-sdk-310.10.0.zip"), "<html>interrupted</html>");
+        Assert.Equal(good, sdk.GetCachedDownloadPath());
+        Assert.Equal("310.7.0", sdk.GetCachedSdkVersion());
+        File.Delete(good);
+        Assert.Null(sdk.GetCachedDownloadPath());
     }
 
     /// <summary>The name DownloadLatestAsync writes to the cache must pass the same filter.</summary>

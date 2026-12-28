@@ -162,6 +162,20 @@ public class OtaManifestTests
 
     private static string Manifest(string dlss) => $"[dlss]\napp_E658700 = {dlss}\n";
 
+    [Fact]
+    public async Task InvalidSuccessBody_ReportsErrorAndRetriesWithoutCaching()
+    {
+        var root = NvidiaOtaService.ProductionChannelCandidates[0];
+        var replies = new Dictionary<string, string> { [root] = "<html>Try again later</html>" };
+        var svc = new NvidiaOtaService(new HttpClient(new RoutedHandler(replies)));
+        Assert.Null(await svc.GetComponentVersionAsync("dlss", OtaChannel.Production));
+        Assert.NotNull(svc.GetLastError(OtaChannel.Production));
+
+        replies[root] = Manifest("310.10.0");
+        Assert.Equal("310.10.0", await svc.GetComponentVersionAsync("dlss", OtaChannel.Production));
+        Assert.Null(svc.GetLastError(OtaChannel.Production));
+    }
+
     /// <summary>
     /// The exact failure observed live: the first-listed root 404s. The service must fall through
     /// to the next candidate instead of reporting "no OTA opinion".

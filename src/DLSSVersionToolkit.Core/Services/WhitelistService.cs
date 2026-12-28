@@ -376,62 +376,58 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
     /// identify — claiming OPS support for those is meaningless, so they are skipped. This is
     /// also why the edit must be per-app rather than a whole-file replace.
     ///
-    /// ponytail: regex over per-app text slices, not a real JSON parse — matches the existing
-    /// text-replacement strategy in this file (and the reference script's) and avoids rewriting
-    /// a file NVIDIA App re-reads. Switch to a parsed round-trip only if we ever need to write
-    /// nested values.
+    /// Read whole Application objects regardless of property order. Patch only the boolean
+    /// tokens so all other bytes in the NVIDIA App file stay as they were.
     /// </remarks>
     public static string FlipIsOpsSupported(string json, out List<string> appsFlipped)
     {
-        var flipped = new List<string>();
-        var sb = new System.Text.StringBuilder(json.Length);
-
-        // Slice the document on app-entry boundaries so CmsId/IsOpsSupported/DisplayName are
-        // evaluated per entry. "LocalId" opens each element of the Applications array.
-        var bounds = System.Text.RegularExpressions.Regex
-            .Matches(json, "\"LocalId\"\\s*:", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-            .Select(m => m.Index)
-            .ToList();
-
-        if (bounds.Count == 0)
+        appsFlipped = new();
+        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        var reader = new Utf8JsonReader(bytes);
+        var copied = 0;
+        using var output = new MemoryStream();
+        while (reader.Read())
         {
-            appsFlipped = flipped;
-            return json;
-        }
+            if (reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("Applications"u8))
+                continue;
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
+                continue;
 
-        sb.Append(json, 0, bounds[0]); // preamble before the first entry
-        for (int i = 0; i < bounds.Count; i++)
-        {
-            int start = bounds[i];
-            int end = (i + 1 < bounds.Count) ? bounds[i + 1] : json.Length;
-            var slice = json.Substring(start, end - start);
-
-            // Skip entries NVIDIA cannot identify (no CMS record).
-            var cms = System.Text.RegularExpressions.Regex.Match(
-                slice, "\"CmsId\"\\s*:\\s*(\\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            bool identified = cms.Success && cms.Groups[1].Value.TrimStart('0').Length > 0;
-
-            if (identified)
+            var depth = reader.CurrentDepth;
+            while (reader.Read() && reader.CurrentDepth > depth)
             {
-                var updated = System.Text.RegularExpressions.Regex.Replace(
-                    slice, "(\"IsOpsSupported\"\\s*:\\s*)false", m => m.Groups[1].Value + "true",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (reader.CurrentDepth != depth + 2 || reader.TokenType != JsonTokenType.PropertyName ||
+                    !reader.ValueTextEquals("Application"u8))
+                    continue;
+                if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+                    continue;
 
-                if (!string.Equals(updated, slice, StringComparison.Ordinal))
+                var identified = false;
+                var name = "(unnamed)";
+                var flag = -1;
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                 {
-                    var name = System.Text.RegularExpressions.Regex.Match(
-                        slice, "\"DisplayName\"\\s*:\\s*\"([^\"]*)\"",
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    flipped.Add(name.Success ? name.Groups[1].Value : "(unnamed)");
-                    slice = updated;
+                    var field = reader.GetString();
+                    reader.Read();
+                    if (field == "CmsId" && reader.TokenType == JsonTokenType.Number)
+                        identified = reader.TryGetUInt64(out var id) && id != 0;
+                    else if (field == "DisplayName" && reader.TokenType == JsonTokenType.String)
+                        name = reader.GetString()!;
+                    else if (field == "IsOpsSupported" && reader.TokenType == JsonTokenType.False)
+                        flag = (int)reader.TokenStartIndex;
+                    reader.Skip();
                 }
+
+                if (!identified || flag < 0) continue;
+                output.Write(bytes, copied, flag - copied);
+                output.Write("true"u8);
+                copied = flag + "false"u8.Length;
+                appsFlipped.Add(name);
             }
-
-            sb.Append(slice);
         }
-
-        appsFlipped = flipped;
-        return sb.ToString();
+        if (copied == 0) return json;
+        output.Write(bytes, copied, bytes.Length - copied);
+        return System.Text.Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
     }
 
     /// <summary>
@@ -488,7 +484,16 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
         if (string.IsNullOrWhiteSpace(json))
             return new WhitelistResult(false, 0, "ApplicationStorage.json is empty.", modifiedFiles);
 
-        var updated = FlipIsOpsSupported(json, out var appsFlipped);
+        string updated;
+        List<string> appsFlipped;
+        try
+        {
+            updated = FlipIsOpsSupported(json, out appsFlipped);
+        }
+        catch (JsonException ex)
+        {
+            return new WhitelistResult(false, 0, $"Could not parse ApplicationStorage.json: {ex.Message}", modifiedFiles);
+        }
         if (appsFlipped.Count == 0)
             return new WhitelistResult(true, 0, null, modifiedFiles);
 

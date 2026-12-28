@@ -22,7 +22,8 @@ public interface IDlssDownloadService
     Task<string?> DownloadLatestAsync(IProgress<int>? progress = null, CancellationToken ct = default);
     string? GetCachedDownloadPath();
     string? GetCachedSdkVersion();
-    Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default);
+    Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default,
+        string? ngxRoot = null);
     /// <summary>Returns count of cached downloads and total size in bytes.</summary>
     (int Count, long TotalBytes) GetCacheInfo();
     /// <summary>Removes all cached downloads older than the latest N, keeping the most recent keepCount versions.</summary>
@@ -32,9 +33,11 @@ public interface IDlssDownloadService
 public class DlssDownloadService : IDlssDownloadService
 {
     private static readonly HttpClient _http;
-    private static readonly string CacheDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DLSSVersionToolkit", "Downloads");
+    private readonly string CacheDir;
+
+    public DlssDownloadService(string? cacheDirectory = null) =>
+        CacheDir = cacheDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "DLSSVersionToolkit", "Downloads");
 
     static DlssDownloadService()
     {
@@ -166,7 +169,7 @@ public class DlssDownloadService : IDlssDownloadService
 	// Check if we already have this exact version cached
 	var fileName = $"dlss-sdk-{latest.Version}.zip";
 	var destPath = Path.Combine(CacheDir, fileName);
-	if (File.Exists(destPath))
+	if (File.Exists(destPath) && OperationGuard.HasX64MainDll(destPath, streamline: false))
 	{
 		_cachedDownloadPath = destPath;
 		return destPath;
@@ -178,6 +181,7 @@ public class DlssDownloadService : IDlssDownloadService
 		Console.Error.WriteLine("Insufficient disk space for DLSS SDK download.");
 		return null;
 	}
+        var filePath = destPath + $".{Guid.NewGuid():N}.tmp";
         try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, latest.DownloadUrl);
@@ -190,7 +194,6 @@ public class DlssDownloadService : IDlssDownloadService
                 }
 
                 var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-                var filePath = destPath + ".tmp";
 
                 await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
                 await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
@@ -214,19 +217,15 @@ public class DlssDownloadService : IDlssDownloadService
                 fileStream.Close();
                 contentStream.Close();
 
-		// Use Copy + Delete instead of Move (Move can fail across drives or with file locks)
-		File.Copy(filePath, destPath, true);
-		File.Delete(filePath);
-
-		// Post-download verification: check file size matches
-		if (!OperationGuard.VerifyFile(destPath, totalRead))
-		{
-			Console.Error.WriteLine($"Downloaded file verification failed: {destPath} (expected {totalRead} bytes)");
-			try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
-			return null;
-		}
-
-		_cachedDownloadPath = destPath;
+                if ((totalBytes >= 0 && totalBytes != totalRead) || !OperationGuard.VerifyFile(filePath, totalRead)
+                    || !OperationGuard.HasX64MainDll(filePath, streamline: false))
+                {
+                    Console.Error.WriteLine("Download incomplete or missing x64 nvngx_dlss.dll.");
+                    return null;
+                }
+                ct.ThrowIfCancellationRequested();
+                File.Move(filePath, destPath, overwrite: true);
+                _cachedDownloadPath = destPath;
 		Console.Error.WriteLine($"Download complete: {destPath} ({totalRead} bytes)");
 
 		// Housekeeping: trim old versions, keep only latest 3
@@ -237,20 +236,21 @@ public class DlssDownloadService : IDlssDownloadService
             catch (UnauthorizedAccessException ex)
             {
                 System.Console.Error.WriteLine($"Access denied writing to cache directory: {ex.Message}");
-                try { if (File.Exists(destPath + ".tmp")) File.Delete(destPath + ".tmp"); } catch { }
                 return null;
             }
             catch (IOException ex)
             {
                 System.Console.Error.WriteLine($"IO error during download: {ex.Message}");
-                try { if (File.Exists(destPath + ".tmp")) File.Delete(destPath + ".tmp"); } catch { }
                 return null;
             }
             catch (Exception ex)
             {
                 System.Console.Error.WriteLine($"Download failed: {ex.Message}");
-                try { if (File.Exists(destPath + ".tmp")) File.Delete(destPath + ".tmp"); } catch { }
                 return null;
+            }
+            finally
+            {
+                try { File.Delete(filePath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
     }
 
@@ -281,14 +281,12 @@ public class DlssDownloadService : IDlssDownloadService
     /// </summary>
     private string? ResolveNewestCachedZip()
     {
-        if (_cachedDownloadPath != null && File.Exists(_cachedDownloadPath))
+        if (_cachedDownloadPath != null && File.Exists(_cachedDownloadPath)
+            && OperationGuard.HasX64MainDll(_cachedDownloadPath, streamline: false))
             return _cachedDownloadPath;
         if (!Directory.Exists(CacheDir)) return null;
-        return Directory.GetFiles(CacheDir, "dlss-sdk-*.zip")
-            .OrderByDescending(f =>
-                Version.TryParse(ParseVersionFromZipName(Path.GetFileName(f)) ?? "", out var v)
-                    ? v : new Version(0, 0))
-            .FirstOrDefault();
+        return OrderCachedZipPathsNewestFirst(Directory.GetFiles(CacheDir, "dlss-sdk-*.zip"))
+            .FirstOrDefault(path => OperationGuard.HasX64MainDll(path, streamline: false));
     }
 
     public string? GetCachedSdkVersion()
@@ -297,7 +295,8 @@ public class DlssDownloadService : IDlssDownloadService
         return zip != null ? ParseVersionFromZipName(Path.GetFileName(zip)) : null;
     }
 
-    public Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default)
+    public Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default,
+        string? ngxRoot = null)
     {
         var zipPath = ResolveNewestCachedZip();
         if (zipPath == null)
@@ -309,7 +308,7 @@ public class DlssDownloadService : IDlssDownloadService
 
         // One write-root rule for the whole app. A local ProgramData literal here ignored an
         // AppData-based NGX tree and any configured path — five copies of this existed.
-        var ngxBasePath = NgxPathResolver.GetWritableBase(null);
+        var ngxBasePath = NgxPathResolver.GetWritableBase(ngxRoot);
         if (string.IsNullOrEmpty(ngxBasePath))
             return Task.FromResult<UpgradeOperation?>(null);
 

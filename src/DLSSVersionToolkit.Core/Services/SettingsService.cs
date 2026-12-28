@@ -18,7 +18,7 @@ public class SettingsService : ISettingsService
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "DLSSVersionToolkit"
     );
-    private static readonly string SettingsFile = Path.Combine(SettingsDirectory, "settings.json");
+    private readonly string SettingsFile;
 
     /// <summary>
     /// Snapshot of the settings as they were when the Settings window was last opened (v0.76).
@@ -29,9 +29,9 @@ public class SettingsService : ISettingsService
 
     private AppSettings? _cachedSettings;
 
-    public SettingsService()
+    public SettingsService(string? directory = null)
     {
-        EnsureSettingsDirectoryExists();
+        SettingsFile = Path.Combine(directory ?? SettingsDirectory, "settings.json");
     }
 
     private static void EnsureSettingsDirectoryExists()
@@ -84,13 +84,13 @@ public class SettingsService : ISettingsService
         }
     }
 
-    private static async Task SaveInternalAsync(AppSettings settings)
+    private async Task SaveInternalAsync(AppSettings settings)
     {
         var options = new JsonSerializerOptions { WriteIndented = true };
         var json = JsonSerializer.Serialize(settings, options);
         // Write-then-rename (v0.76): a crash or full disk mid-write used to leave a truncated
         // settings.json, which LoadAsync then treated as JsonException -> silent reset to defaults.
-        EnsureSettingsDirectoryExists();
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
         var tmp = SettingsFile + ".tmp";
         await File.WriteAllTextAsync(tmp, json);
         File.Move(tmp, SettingsFile, overwrite: true);

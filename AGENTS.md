@@ -1,6 +1,6 @@
 ﻿# dlss-version-toolkit Development Guidelines
 
-Hand-maintained. Last updated: 2026-10-05 (v0.79).
+Hand-maintained. Last updated: 2026-12-28 (v0.80).
 
 > Regenerate this file when shipping a release that changes structure, commands, or a standing
 > lesson. There is no generator — the previous header claimed to be machine-derived from feature
@@ -192,6 +192,11 @@ emoose/DLSSTweaks#137, not published by NVIDIA — which is why every write is b
 applied."
 
 ## Recent Changes
+
+- **v0.80**: Restoring the oldest of ten snapshots keeps it until the restore finishes.
+  Back-to-back updates get separate backups. Update All skips broken downloads and no longer
+  replaces a newer DLL to repair a missing companion. Local imports keep their individual
+  file identities, and a recorded DLSSNR import now appears on rescan.
 
 - **v0.79**: `DrsBaselineStore.EnsureCreated` threw away `Save`'s result and reported success
   when the baseline never reached disk; a trusted baseline held only in memory is lost on exit and

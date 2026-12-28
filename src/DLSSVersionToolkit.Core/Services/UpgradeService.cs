@@ -250,12 +250,13 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
         foreach (var rel in knownRelative)
         {
             var candidate = Path.Combine(rootDir, rel);
-            if (File.Exists(Path.Combine(candidate, "nvngx_dlss.dll")))
+            if (OperationGuard.VerifyDllSignature(Path.Combine(candidate, "nvngx_dlss.dll")))
                 return candidate;
         }
 
         // Fall back: find any nvngx_dlss.dll anywhere in the extracted folder
-        var found = Directory.GetFiles(rootDir, "nvngx_dlss.dll", SearchOption.AllDirectories).FirstOrDefault();
+        var found = Directory.EnumerateFiles(rootDir, "nvngx_dlss.dll", SearchOption.AllDirectories)
+            .FirstOrDefault(OperationGuard.VerifyDllSignature);
         if (found != null) return Path.GetDirectoryName(found);
 
         return null;
@@ -297,7 +298,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			{
 				throw new InvalidOperationException($"DLL {dll} failed signature verification");
 			}
-			File.Copy(srcDll, destDll, true);
+			OperationGuard.CopyVerified(srcDll, destDll);
 			operation.FilesCopied.Add(dll);
 		}
 
@@ -306,7 +307,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			?? Path.Combine(operation.TargetPath, "nvngx_package_config.txt");
 		if (srcConfig != null)
 		{
-			File.Copy(srcConfig, destConfig, true);
+			OperationGuard.CopyVerified(srcConfig, destConfig);
 			operation.FilesCopied.Add("nvngx_package_config.txt");
 		}
 
@@ -323,9 +324,13 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
             operation.Status = OperationStatus.Failed;
             operation.ErrorMessage = ex.Message;
 
-            var restored = _backupService.RestoreBackup(operation.BackupPath, operation.TargetPath);
-            if (restored)
-                operation.Status = OperationStatus.RolledBack;
+            if (operation.FilesCopied.Count > 0)
+            {
+                if (_backupService.RestoreBackup(operation.BackupPath, operation.TargetPath))
+                    operation.Status = OperationStatus.RolledBack;
+                else
+                    operation.ErrorMessage += $" Restore failed. Close running games and restore {operation.BackupPath} from NGX Backups.";
+            }
         }
 
         return operation;
@@ -369,20 +374,24 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 				{
 					throw new InvalidOperationException($"DLL {dll} failed signature verification");
 				}
-				File.Copy(srcDll, destDll, true);
+				// A missing companion can trigger a repair from an older SDK. Keep newer DLLs.
+				if (File.Exists(destDll) && _versionComparer.IsNewer(
+					DllVersionReader.ReadFileVersion(destDll) ?? "", DllVersionReader.ReadFileVersion(srcDll) ?? ""))
+					continue;
+				OperationGuard.CopyVerified(srcDll, destDll);
 				operation.FilesCopied.Add(dll);
 			}
 
 		var srcConfig = Path.Combine(binPath, "nvngx_package_config.txt");
 		var destConfig = FindConfig(operation.TargetPath)
 			?? Path.Combine(operation.TargetPath, "nvngx_package_config.txt");
-		if (File.Exists(srcConfig))
+		if (operation.FilesCopied.Contains("nvngx_dlss.dll") && File.Exists(srcConfig))
 		{
-			File.Copy(srcConfig, destConfig, true);
+			OperationGuard.CopyVerified(srcConfig, destConfig);
 			operation.FilesCopied.Add("nvngx_package_config.txt");
 		}
 
-            if (!VerifyCopiedFiles(binPath, operation.TargetPath))
+            if (!VerifyCopiedFiles(binPath, operation.TargetPath, operation.FilesCopied))
             {
                 throw new InvalidOperationException("Post-copy verification failed");
             }
@@ -406,9 +415,13 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
             operation.Status = OperationStatus.Failed;
             operation.ErrorMessage = ex.Message;
 
-            var restored = _backupService.RestoreBackup(operation.BackupPath, operation.TargetPath);
-            if (restored)
-                operation.Status = OperationStatus.RolledBack;
+            if (operation.FilesCopied.Count > 0)
+            {
+                if (_backupService.RestoreBackup(operation.BackupPath, operation.TargetPath))
+                    operation.Status = OperationStatus.RolledBack;
+                else
+                    operation.ErrorMessage += $" Restore failed. Close running games and restore {operation.BackupPath} from NGX Backups.";
+            }
         }
 
         return operation;
@@ -420,19 +433,14 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
     private static bool IsPathAllowed(string path) =>
         NgxPathResolver.IsWritableRoot(path);
 
-    private static bool VerifyCopiedFiles(string srcFolder, string destFolder)
+    private static bool VerifyCopiedFiles(string srcFolder, string destFolder, IEnumerable<string>? copied = null)
     {
-        foreach (var dll in NgxDllNames)
+        foreach (var dll in copied ?? NgxDllNames)
         {
             var srcDll = FindDll(srcFolder, dll);
             var destDll = FindDll(destFolder, dll);
-            if (srcDll != null && destDll != null)
-            {
-                var srcInfo = new FileInfo(srcDll);
-                var destInfo = new FileInfo(destDll);
-                if (!destInfo.Exists || destInfo.Length == 0 || destInfo.Length != srcInfo.Length)
-return false;
-            }
+            if (srcDll != null && (destDll == null || !OperationGuard.VerifyFile(destDll, new FileInfo(srcDll).Length)))
+                return false;
         }
         return true;
     }
@@ -478,7 +486,7 @@ return false;
     /// NgxDllNames, not just nvngx_dlss.dll (v0.0.55-and-earlier hole).
     /// </summary>
     public static List<string> MissingNgxDllNames(string targetPath) =>
-        NgxDllNames.Where(n => !File.Exists(Path.Combine(targetPath, n))).ToList();
+        NgxDllNames.Where(n => FindDll(targetPath, n) == null).ToList();
 
     /// <summary>
     /// Same-version resync decision (v0.0.57 guard, fixed v0.64): recreate a target DLL only when
@@ -494,17 +502,11 @@ return false;
     {
         var srcBin = ResolveBinPath(sourcePath);
         return NgxDllNames.Any(n =>
-            !File.Exists(Path.Combine(targetPath, n)) && File.Exists(Path.Combine(srcBin, n)));
+            File.Exists(Path.Combine(srcBin, n)) && FindDll(targetPath, n) == null);
     }
 
-    private static string? FindDll(string folder, string dllName)
-    {
-        try
-        {
-            return Directory.GetFiles(folder, dllName, SearchOption.TopDirectoryOnly).FirstOrDefault();
-        }
-        catch { return null; }
-    }
+    private static string? FindDll(string folder, string dllName) =>
+        DllVersionReader.FindComponentFile(folder, dllName);
 
     private static string? FindConfig(string folder)
     {

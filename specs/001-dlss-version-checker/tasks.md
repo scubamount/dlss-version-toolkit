@@ -19,9 +19,9 @@
 
 **Purpose**: Project initialization and basic structure
 
-- [ ] T001 Create project directory structure per plan.md: `src/`, `tests/` at repository root `C:\Users\jolti.PHANERON\dlss-version-toolkit\`
-- [ ] T002 [P] Create `.gitignore` file at `C:\Users\jolti.PHANERON\dlss-version-toolkit\.gitignore` with PowerShell-specific ignores (bin/, obj/, *.user, .vs/, Thumbs.db)
-- [ ] T003 [P] Create empty `README.md` placeholder at `C:\Users\jolti.PHANERON\dlss-version-toolkit\README.md` (content filled in Phase 7)
+- [ ] T001 Create project directory structure per plan.md: `src/`, `tests/` at the repository root
+- [ ] T002 [P] Create `.gitignore` at the repository root with PowerShell-specific ignores (bin/, obj/, *.user, .vs/, Thumbs.db)
+- [ ] T003 [P] Create empty `README.md` at the repository root (content filled in Phase 7)
 
 ---
 
@@ -31,8 +31,8 @@
 
 **CRITICAL**: No user story work can begin until this phase is complete
 
-- [x] T004 Create module manifest `src/DLSSVersion.psd1` at `C:\Users\jolti.PHANERON\dlss-version-toolkit\src\DLSSVersion.psd1` with required fields: RootModule, ModuleVersion, GUID, Author, Description, PowerShellVersion, FunctionsToExport per module-interface.md contract
-- [x] T005 Create module scaffold `src/DLSSVersion.psm1` at `C:\Users\jolti.PHANERON\dlss-version-toolkit\src\DLSSVersion.psm1` with Export-ModuleMember declaration for Get-DLSSVersions, Get-DLSSLatestVersion, Start-DLSSUpgrade and placeholder function signatures
+- [x] T004 Create module manifest `src/DLSSVersion.psd1` with required fields: RootModule, ModuleVersion, GUID, Author, Description, PowerShellVersion, FunctionsToExport per module-interface.md contract
+- [x] T005 Create module scaffold `src/DLSSVersion.psm1` with Export-ModuleMember declaration for Get-DLSSVersions, Get-DLSSLatestVersion, Start-DLSSUpgrade and placeholder function signatures
 - [x] T006 [P] Define NGX path constants and shared utility functions in `src/DLSSVersion.psm1`: `$Script:ReleaseBasePath`, `$Script:StagingBasePath`, `$Script:ConfigFileName`, and `New-DLSSVersionObject` helper to create validated DLSSVersion PSCustomObjects per data-model.md
 - [x] T007 [P] Implement `Read-DLSSConfigFile` internal function in `src/DLSSVersion.psm1` to parse `nvngx_package_config.txt` using `-Raw` flag and regex pattern `^(\w+),\s*([\d.]+)$` per data-model.md parse rules, returning hashtable of component name to version string
 
@@ -88,8 +88,8 @@
 ### Implementation for User Story 3
 
 - [x] T021 [US3] Finalize `src/DLSSVersion.psd1` manifest fields for PowerShell Gallery publishing per research.md: add PrivateData.PSData with Tags (DLSS, NVIDIA, NGX, Version, Upgrade), ProjectUri, LicenseUri, ReleaseNotes per module-interface.md required and recommended fields
-- [x] T022 [P] [US3] Create Scoop manifest JSON at `C:\Users\jolti.PHANERON\dlss-version-toolkit\bucket\dlss-version-toolkit.json` with version, description, homepage, license, url, hash, checkver, psmodule, and bin fields per research.md Scoop distribution format
-- [x] T023 [P] [US3] Create winget manifest YAML at `C:\Users\jolti.PHANERON\dlss-version-toolkit\winget\dlss-version-toolkit.yaml` with Id, Version, Publisher, License, InstallerType, Installers, and ManifestVersion fields per research.md winget distribution format
+- [x] T022 [P] [US3] Create Scoop manifest JSON at `bucket\dlss-version-toolkit.json` with version, description, homepage, license, url, hash, checkver, psmodule, and bin fields per research.md Scoop distribution format
+- [x] T023 [P] [US3] Create winget manifest YAML at `winget\dlss-version-toolkit.yaml` with Id, Version, Publisher, License, InstallerType, Installers, and ManifestVersion fields per research.md winget distribution format
 - [x] T024 [US3] Verify module import works from installed location: test that `Import-Module DLSSVersion` resolves correctly after copying src/ contents to a PSModulePath directory, verify Get-Command -Module DLSSVersion lists all three exported functions per quickstart.md developer quickstart
 
 **Checkpoint**: All user stories 1-3 should now be independently functional -- module is packageable and distributable
@@ -118,8 +118,8 @@
 
 **Purpose**: Improvements that affect multiple user stories
 
-- [x] T030 [P] Write `README.md` at `C:\Users\jolti.PHANERON\dlss-version-toolkit\README.md` with project description, prerequisites, install options (direct/Gallery/Scoop/winget), usage examples for check and upgrade modes, and common issues per quickstart.md content
-- [x] T031 [P] Add MIT LICENSE file at `C:\Users\jolti.PHANERON\dlss-version-toolkit\LICENSE` for PowerShell Gallery and Scoop/winget distribution requirements
+- [x] T030 [P] Write `README.md` with project description, prerequisites, install options (direct/Gallery/Scoop/winget), usage examples for check and upgrade modes, and common issues per quickstart.md content
+- [x] T031 [P] Add MIT LICENSE file at `LICENSE` for PowerShell Gallery and Scoop/winget distribution requirements
 - [x] T032 Validate all quickstart.md scenarios end-to-end: direct execution, module import, Get-DLSSVersions, Get-DLSSLatestVersion, Start-DLSSUpgrade, Get-Help integration, and edge case outputs per quickstart.md test scenarios -- inconsistencies documented: (1) project structure missing bucket/ and winget/ dirs, (2) Scoop bucket name "ngc" is placeholder, (3) Scoop command "dlss-versions" should be "check-dlss-versions", (4) winget command "dlss-versions" is not how winget works, (5) tests/ references DLSSVersion.Tests.ps1 which does not exist yet, (6) build section references ./dist which does not exist
 - [x] T033 Verify PS5.1 compatibility across all files in `src/DLSSVersion.psm1` and `check-dlss-versions.ps1`: no ternary `?:`, no null-coalescing `??`, no pipe chain `&&`/`||`, use if/else and -and/-or per research.md PS5.1 compatibility decision -- verified: no PS7+ syntax found in any source file
 - [x] T034 Verify UTF8 encoding handling in `src/DLSSVersion.psm1`: all Get-Content calls use -Raw flag, all Set-Content calls use -Encoding UTF8, config file reads use [System.IO.File]::ReadAllText with UTF8 encoding as fallback per research.md encoding decision -- verified: Get-Content uses -Raw -Encoding UTF8, no Set-Content in module (uses Copy-Item for file writes)

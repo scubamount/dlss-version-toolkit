@@ -182,8 +182,8 @@ public class BackupServiceTests
 
         // BackupService validates that parent path is under ProgramData\NVIDIA or AppData\NVIDIA
         var nvidiaParent = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "NVIDIA", "NGX", "models", "dlss_override", "versions");
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+            "NVIDIA", $"dlss-test-{Guid.NewGuid():N}");
         var sourceDir = Path.Combine(nvidiaParent, $"dlss-test-{Guid.NewGuid()}");
         Directory.CreateDirectory(sourceDir);
         File.WriteAllText(Path.Combine(sourceDir, "test.dll"), "test");
@@ -196,10 +196,7 @@ public class BackupServiceTests
 
         Directory.Delete(sourceDir, true);
         if (Directory.Exists(backupPath)) Directory.Delete(backupPath, true);
-        // Clean up test NVIDIA directory tree if empty
-        try { Directory.Delete(nvidiaParent, false); } catch { }
-        try { Directory.Delete(Path.GetDirectoryName(nvidiaParent)!, false); } catch { }
-        try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(nvidiaParent)!)!, false); } catch { }
+        Directory.Delete(nvidiaParent);
     }
 
     [Fact]
@@ -211,22 +208,14 @@ public class BackupServiceTests
     }
 }
 
-public class SettingsServiceTests
+public class SettingsServiceTests : IDisposable
 {
+    private readonly string _root = Directory.CreateTempSubdirectory().FullName;
+    public void Dispose() => Directory.Delete(_root, true);
     [Fact]
     public async Task LoadAsync_DefaultSettings_ReturnsDefaultPaths()
     {
-        // Ensure no leftover settings file from other tests
-        var settingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "DLSSVersionToolkit");
-        var settingsFile = Path.Combine(settingsDir, "settings.json");
-        if (File.Exists(settingsFile))
-        {
-            try { File.Delete(settingsFile); } catch { }
-        }
-
-        var service = new Core.Services.SettingsService();
+        var service = new Core.Services.SettingsService(_root);
         var settings = await service.LoadAsync();
 
         Assert.Equal("", settings.NgxBasePath); // Empty by default — auto-detected at runtime
@@ -237,7 +226,7 @@ public class SettingsServiceTests
     [Fact]
     public async Task SaveAndLoad_CustomSettings_Persisted()
     {
-        var service = new Core.Services.SettingsService();
+        var service = new Core.Services.SettingsService(_root);
         var customSettings = new AppSettings
         {
             NgxBasePath = @"C:\Custom\Path",
@@ -252,9 +241,6 @@ public class SettingsServiceTests
 	Assert.Equal(@"C:\AnWave", loaded.AnWavePath);
 	Assert.Equal(@"C:\Streamline", loaded.StreamlinePath);
 
-	// Clean up: restore default settings so other tests/app runs don't see test values
-	var defaultSettings = new AppSettings();
-	await service.SaveAsync(defaultSettings);
 	}
 }
 
@@ -353,7 +339,7 @@ public class StreamlineDownloadServiceTests
     [Fact]
     public void GetCacheInfo_NoCacheDir_ReturnsZero()
     {
-        var service = new Core.Services.StreamlineDownloadService();
+        var service = new Core.Services.StreamlineDownloadService(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
         var (count, totalBytes) = service.GetCacheInfo();
         // May be 0 if no cache dir exists, or >0 if previous test left files
         Assert.True(count >= 0);
@@ -363,7 +349,7 @@ public class StreamlineDownloadServiceTests
     [Fact]
     public void GetCachedSdkVersion_NoCache_ReturnsNull()
     {
-        var service = new Core.Services.StreamlineDownloadService();
+        var service = new Core.Services.StreamlineDownloadService(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
         var version = service.GetCachedSdkVersion();
         Assert.Null(version);
     }
@@ -371,7 +357,7 @@ public class StreamlineDownloadServiceTests
     [Fact]
     public void GetCachedDownloadPath_NoDownload_ReturnsNull()
     {
-        var service = new Core.Services.StreamlineDownloadService();
+        var service = new Core.Services.StreamlineDownloadService(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
         var path = service.GetCachedDownloadPath();
         Assert.Null(path);
     }
@@ -379,7 +365,7 @@ public class StreamlineDownloadServiceTests
     [Fact]
     public void TrimCache_NoCacheDir_DoesNotThrow()
     {
-        var service = new Core.Services.StreamlineDownloadService();
+        var service = new Core.Services.StreamlineDownloadService(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
         // Should not throw even with no cache directory
         service.TrimCache(3);
     }
@@ -1330,7 +1316,7 @@ public class DlssPresetTests
 public class UpgradeServiceTests
 {
 	private static string AllowedPath =>
-		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
 			"NVIDIA", "NGX");
 
 	/// <summary>Minimal mock INgxScanner — returns controlled entries for decision-logic tests.</summary>
@@ -1347,7 +1333,7 @@ public class UpgradeServiceTests
 	{
 		public string? BackupResult { get; set; } = @"C:\fake\backup";
 		public bool VerifyResult { get; set; } = true;
-		public string? CreateBackup(string releaseFolderPath, string versionsParentPath) => BackupResult;
+		public string? CreateBackup(string releaseFolderPath, string versionsParentPath, bool deferCleanup = false) => BackupResult;
 		public bool RestoreBackup(string backupPath, string releaseFolderPath) => true;
 		public int CleanupOldBackups(string versionsParentPath, int keepCount = Core.Services.BackupService.DefaultKeepCount) => 0;
 		public bool VerifyBackup(string backupPath, int expectedFileCount = -1) => VerifyResult;

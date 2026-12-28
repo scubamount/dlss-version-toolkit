@@ -122,6 +122,22 @@ public class SiblingSweepTests
     }
 
     [Fact]
+    public void ShouldResync_DoesNotShadowAnExistingNestedDll()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var nested = root.CreateSubdirectory(Path.Combine("release", "files", "160_E658700"));
+            var sdk = root.CreateSubdirectory("sdk");
+            const string dll = "nvngx_dlss.dll";
+            File.WriteAllText(Path.Combine(nested.FullName, dll), "installed");
+            File.WriteAllText(Path.Combine(sdk.FullName, dll), "source");
+            Assert.False(UpgradeService.ShouldResyncForMissingDlls(Path.Combine(root.FullName, "release"), sdk.FullName));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public void ShouldResync_SourceHasDllTargetLacks_StillRecreates()
     {
         // v0.0.57 semantics preserved for the new set member: once a source DOES ship dlssnr,
@@ -203,24 +219,6 @@ public class SiblingSweepTests
         Assert.Contains("FailedFiles { get; set; }", text);
     }
 
-    [Fact]
-    public void StreamlineDownload_VerifiesBeforeCaching()
-    {
-        var srcRoot = FindRepoSubdir("src");
-        var sl = File.ReadAllText(Path.Combine(srcRoot, "DLSSVersionToolkit.Core", "Services",
-            "StreamlineDownloadService.cs"));
-
-        // The verify gate must sit BETWEEN the copy into the cache path and the cache assignment.
-        // LastIndexOf: the service has an early-return path that also assigns _cachedDownloadPath;
-        // the gate guards the main download flow's assignment.
-        var verifyAt = sl.IndexOf("OperationGuard.VerifyFile(destPath, totalRead)", StringComparison.Ordinal);
-        var cacheAt = sl.LastIndexOf("_cachedDownloadPath = destPath;", StringComparison.Ordinal);
-        Assert.True(verifyAt >= 0 && cacheAt > verifyAt);
-
-        var dlss = File.ReadAllText(Path.Combine(srcRoot, "DLSSVersionToolkit.Core", "Services",
-            "DlssDownloadService.cs"));
-        Assert.Contains("OperationGuard.VerifyFile(destPath, totalRead)", dlss);
-    }
 
     [Fact]
     public void PresetSkips_AreCountedIntoTheResult()

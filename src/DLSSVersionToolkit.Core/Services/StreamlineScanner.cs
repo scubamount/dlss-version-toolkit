@@ -43,43 +43,39 @@ public class StreamlineScanner : IStreamlineScanner
         if (string.IsNullOrEmpty(streamlinePath))
             return null;
 
-        string binPath = Path.Combine(streamlinePath, "bin", "x64");
-        if (!Directory.Exists(binPath))
-        {
-            // Try the root path directly (in case it's the bin\x64 itself)
-            binPath = streamlinePath;
-            if (!File.Exists(Path.Combine(binPath, "nvngx_dlss.dll")))
-                return null;
-        }
+        var binPath = Path.Combine(streamlinePath, "bin", "x64");
+        return ScanFolder(Directory.Exists(binPath) ? binPath : streamlinePath, isSdk: true);
+    }
 
-        var dllPath = Path.Combine(binPath, "nvngx_dlss.dll");
-        if (!File.Exists(dllPath))
+    internal static DLSSVersionEntry? ScanFolder(string binPath, bool isSdk)
+    {
+        if (!Directory.Exists(binPath) || IsReparsePoint(binPath))
             return null;
 
         var entry = new DLSSVersionEntry
         {
-            Source = "StreamlineSDK",
+            Source = isSdk ? "StreamlineSDK" : "AnWave",
             BuildID = "unknown",
-            DLSS = "Unknown",
-            FrameGen = "Unknown",
-            DLSSD = "Unknown",
-            DeepDVC = "Unknown",
-            DLSSNR = "Unknown",
-            Streamline = "Unknown",
-            Path = binPath,
-            ScannedAt = DateTime.UtcNow
+            DLSS = NgxConfigParser.VersionAbsent,
+            FrameGen = NgxConfigParser.VersionAbsent,
+            DLSSD = NgxConfigParser.VersionAbsent,
+            DeepDVC = NgxConfigParser.VersionAbsent,
+            DLSSNR = NgxConfigParser.VersionAbsent,
+            Streamline = isSdk ? NgxConfigParser.VersionAbsent : "N/A",
+            Path = binPath
         };
 
         bool foundAny = false;
 
         foreach (var kvp in DllToComponent)
         {
+            if (!isSdk && kvp.Value == "streamline")
+                continue;
             var fullPath = Path.Combine(binPath, kvp.Key);
             if (File.Exists(fullPath) && !IsReparsePoint(fullPath))
             {
+                foundAny = true;
                 var version = GetDllVersion(fullPath);
-                if (version != "Unknown")
-                    foundAny = true;
 
                 switch (kvp.Value)
                 {
@@ -132,8 +128,8 @@ public class StreamlineScanner : IStreamlineScanner
 
             foreach (var candidate in candidates)
             {
-                var binPath = Path.Combine(candidate, "bin", "x64", "nvngx_dlss.dll");
-                if (File.Exists(binPath))
+                var binPath = Path.Combine(candidate, "bin", "x64");
+                if (Directory.Exists(binPath) && DllToComponent.Keys.Any(dll => File.Exists(Path.Combine(binPath, dll))))
                     return candidate;
             }
         }

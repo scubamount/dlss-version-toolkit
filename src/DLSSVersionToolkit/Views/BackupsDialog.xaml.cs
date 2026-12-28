@@ -64,7 +64,8 @@ public partial class BackupsDialog : Window
             return;
 
         // Back up the current state before restoring, so this is reversible too.
-        var safety = _backupService.CreateBackup(target, _versionsParentPath);
+        // The selected snapshot may be the oldest one. Do not prune it before the restore.
+        var safety = _backupService.CreateBackup(target, _versionsParentPath, deferCleanup: true);
         if (safety == null || !_backupService.VerifyBackup(safety))
         {
             ThemedMessageBox.Show(
@@ -77,10 +78,12 @@ public partial class BackupsDialog : Window
         }
 
         var restored = _backupService.RestoreBackup(row.Path, target);
+        if (restored)
+            _backupService.CleanupOldBackups(_versionsParentPath);
         ThemedMessageBox.Show(
             restored
                 ? "NGX DLLs restored successfully. Restart your game for the change to take effect."
-                : "Restore failed. Your previous DLLs are still in place (see the safety backup).\n\n" +
+                : "Restore failed. Your previous DLLs are in the safety backup.\n\n" +
                   "What to do: close any running game — it can hold an NGX DLL open — then restore again.",
             "NGX Backups",
             restored ? MessageBoxButton.OK : MessageBoxButton.OK,

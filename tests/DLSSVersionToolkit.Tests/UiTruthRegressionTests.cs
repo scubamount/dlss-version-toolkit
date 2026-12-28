@@ -72,20 +72,32 @@ public class UiTruthRegressionTests
     [Fact]
     public void NotApplicableStreamline_UsesOneVocabularyAcrossScanners()
     {
-        // Both scanners describe the same fact — Streamline has no version inside an NGX/AnWave
-        // folder. NgxScanner has always said "N/A"; GlobalScanner (AnWave row) said "Unknown".
-        // This pins the agreed word so a future edit to one can't silently diverge again.
-        var ngxScannerSource = File.ReadAllText(FindSource("NgxScanner.cs"));
-        var globalScannerSource = File.ReadAllText(FindSource("GlobalScanner.cs"));
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "nvngx_dlssnr.dll"), "damaged");
+            Directory.CreateDirectory(Path.Combine(dir.FullName, NgxScanner.ReleaseSubPath, "310.9.16"));
+            var ngx = new NgxScanner(new NgxConfigParser()).Scan(dir.FullName);
+            Assert.Equal("N/A", Assert.Single(ngx).Streamline);
+            var anWave = new GlobalScanner().Scan(dir.FullName);
+            var sdk = new StreamlineScanner().Scan(dir.FullName);
+            foreach (var row in new[] { anWave, sdk })
+            {
+                Assert.NotNull(row);
+                Assert.Equal("Unknown", row.DLSSNR);
+                Assert.Equal("—", row.DLSS);
+                Assert.Equal("—", row.FrameGen);
+                Assert.Equal("—", row.DLSSD);
+                Assert.Equal("—", row.DeepDVC);
+            }
+            Assert.Equal("N/A", anWave!.Streamline);
+            Assert.Equal("—", sdk!.Streamline);
 
-        Assert.Contains("Streamline = \"N/A\"", ngxScannerSource);
-        Assert.Contains("Streamline = \"N/A\"", globalScannerSource);
-        Assert.DoesNotContain("Streamline = \"Unknown\"", globalScannerSource);
-
-        // The StreamlineSDK row is deliberately DIFFERENT: there a Streamline version IS
-        // applicable and merely undetermined, so "Unknown" is the correct word. N/A vs Unknown
-        // is a real semantic distinction — this asserts it is preserved, not flattened.
-        Assert.Contains("Streamline = \"Unknown\"", File.ReadAllText(FindSource("StreamlineScanner.cs")));
+            File.WriteAllText(Path.Combine(dir.FullName, "sl.common.dll"), "damaged");
+            Assert.Equal("Unknown", new StreamlineScanner().Scan(dir.FullName)!.Streamline);
+            Assert.Equal("N/A", new GlobalScanner().Scan(dir.FullName)!.Streamline);
+        }
+        finally { dir.Delete(true); }
     }
 
     // --- 3. Version readers all route through DllVersionReader -------------------------------

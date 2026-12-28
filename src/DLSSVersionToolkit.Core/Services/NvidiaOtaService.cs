@@ -221,9 +221,13 @@ public class NvidiaOtaService
         string? bestDlss = null;
         var failures = new List<string>();
 
-        foreach (var root in CandidateRootsFor(channel))
+        // Wait for both production hosts together, but resolve ties in published order.
+        var roots = CandidateRootsFor(channel);
+        var replies = await Task.WhenAll(roots.Select(root => FetchFromRootAsync(root, ct)));
+        for (var i = 0; i < roots.Count; i++)
         {
-            var (text, error) = await FetchFromRootAsync(root, ct);
+            var root = roots[i];
+            var (text, error) = replies[i];
             if (text == null)
             {
                 failures.Add($"{root}: {error}");
@@ -232,7 +236,13 @@ public class NvidiaOtaService
 
             // Newest published DLSS decides between two live roots. A root that answers but
             // carries no generic dlss entry still beats having nothing.
-            var dlss = Parse(text, channel).FirstOrDefault(v =>
+            var entries = Parse(text, channel);
+            if (entries.Count == 0)
+            {
+                failures.Add($"{root}: no version entries in manifest");
+                continue;
+            }
+            var dlss = entries.FirstOrDefault(v =>
                 string.Equals(v.Component, "dlss", StringComparison.OrdinalIgnoreCase))?.Version;
             if (bestText == null || CompareVersions(dlss, bestDlss) > 0)
             {

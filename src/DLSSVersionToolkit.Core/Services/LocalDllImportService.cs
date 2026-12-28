@@ -77,7 +77,8 @@ public class ImportedComponent
 
 public interface ILocalDllImportService
 {
-    LocalImportResult ImportFromFolder(string sourceFolder, string? ngxBasePath, bool staging, bool alsoWriteOverrideTree = true);
+    LocalImportResult ImportFromFolder(string sourceFolder, string? ngxBasePath, bool staging,
+        bool alsoWriteOverrideTree = true, string? onlyDll = null);
 }
 
 /// <summary>
@@ -139,7 +140,8 @@ public class LocalDllImportService : ILocalDllImportService
         string sourceFolder,
         string? ngxBasePath,
         bool staging,
-        bool alsoWriteOverrideTree = true)
+        bool alsoWriteOverrideTree = true,
+        string? onlyDll = null)
     {
         var result = new LocalImportResult();
 
@@ -175,6 +177,8 @@ public class LocalDllImportService : ILocalDllImportService
         var found = new List<string>();
         foreach (var dllName in UpgradeService.NgxDllNames)
         {
+            if (onlyDll != null && !string.Equals(dllName, onlyDll, StringComparison.OrdinalIgnoreCase))
+                continue;
             var candidate = Path.Combine(sourceFolder, dllName);
             if (File.Exists(candidate))
                 found.Add(candidate);
@@ -190,7 +194,7 @@ public class LocalDllImportService : ILocalDllImportService
         // Back up the whole models tree state we are about to modify, once, before the first write.
         var backupRoot = Path.Combine(
             Path.GetTempPath(),
-            $"dlss-import-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}");
+            $"dlss-import-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
 
         try
         {
@@ -243,20 +247,11 @@ public class LocalDllImportService : ILocalDllImportService
                     continue;
                 }
 
-                var srcSize = new FileInfo(srcDll).Length;
-
                 foreach (var binName in NgxModelLayout.GetBinFileNames())
                 {
                     var destBin = Path.Combine(filesDir, binName);
                     BackupIfExists(destBin, ngxBase, backupRoot, result);
-                    File.Copy(srcDll, destBin, true);
-
-                    if (!OperationGuard.VerifyFile(destBin, srcSize))
-                    {
-                        result.Skipped.Add($"{destBin}: post-copy verification failed");
-                        continue;
-                    }
-
+                    OperationGuard.CopyVerified(srcDll, destBin);
                     result.FilesWritten.Add(destBin);
                     component.BinFilesWritten++;
                 }
@@ -275,16 +270,9 @@ public class LocalDllImportService : ILocalDllImportService
                     {
                         var destDll = Path.Combine(overrideDir, dllName);
                         BackupIfExists(destDll, ngxBase, backupRoot, result);
-                        File.Copy(srcDll, destDll, true);
-                        if (OperationGuard.VerifyFile(destDll, srcSize))
-                        {
-                            result.FilesWritten.Add(destDll);
-                            component.OverrideFilesWritten++;
-                        }
-                        else
-                        {
-                            result.Skipped.Add($"{destDll}: post-copy verification failed");
-                        }
+                        OperationGuard.CopyVerified(srcDll, destDll);
+                        result.FilesWritten.Add(destDll);
+                        component.OverrideFilesWritten++;
                     }
                     else
                     {
@@ -339,8 +327,6 @@ public class LocalDllImportService : ILocalDllImportService
             return result;
         }
 
-        if (Directory.Exists(backupRoot))
-            result.BackupPath = backupRoot;
 
         // Success means at least one component actually landed. A run that skipped everything is a
         // failure with a reason, never a silent green — the swallowed-failure lesson from v0.0.42.
@@ -360,24 +346,10 @@ public class LocalDllImportService : ILocalDllImportService
     /// </summary>
     private static void BackupIfExists(string destPath, string ngxBase, string backupRoot, LocalImportResult result)
     {
-        try
-        {
-            if (!File.Exists(destPath))
-                return;
-
-            var relative = Path.GetRelativePath(ngxBase, destPath);
-            var backupTarget = Path.Combine(backupRoot, relative);
-            var backupDir = Path.GetDirectoryName(backupTarget);
-            if (!string.IsNullOrEmpty(backupDir))
-                Directory.CreateDirectory(backupDir);
-
-            File.Copy(destPath, backupTarget, true);
-        }
-        catch (Exception ex)
-        {
-            // A failed backup must not be silent — it changes the risk of the write that follows.
-            result.Skipped.Add($"backup of {destPath} failed: {ex.Message}");
-            Debug.WriteLine($"LocalDllImportService.BackupIfExists({destPath}): {ex.Message}");
-        }
+        if (!File.Exists(destPath)) return;
+        var backupTarget = Path.Combine(backupRoot, Path.GetRelativePath(ngxBase, destPath));
+        Directory.CreateDirectory(Path.GetDirectoryName(backupTarget)!);
+        OperationGuard.CopyVerified(destPath, backupTarget);
+        result.BackupPath = backupRoot;
     }
 }

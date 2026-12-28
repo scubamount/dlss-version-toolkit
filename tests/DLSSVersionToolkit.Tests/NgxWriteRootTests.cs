@@ -49,7 +49,8 @@ public class NgxWriteRootTests
     [InlineData(null, false)]
     public void IsWritableRoot_AcceptsOnlyNgxModelRoots(string? path, bool expected)
     {
-        Assert.Equal(expected, NgxPathResolver.IsWritableRoot(path, Roots));
+        var roots = Roots.Select(p => p.Replace('\\', Path.DirectorySeparatorChar)).ToArray();
+        Assert.Equal(expected, NgxPathResolver.IsWritableRoot(path?.Replace('\\', Path.DirectorySeparatorChar), roots));
     }
 
     /// <summary>

@@ -19,7 +19,8 @@ public enum OverrideDisposition
     Superseded,
 
     /// <summary>The library file backing this override is gone, so it cannot be re-asserted.</summary>
-    SourceMissing
+    SourceMissing,
+    SourceChanged
 }
 
 public class OverrideStatus
@@ -63,7 +64,7 @@ public interface IOverrideManifestService
     /// </summary>
     List<OverrideStatus> Evaluate(
         IReadOnlyDictionary<string, string?> installedByDll,
-        IReadOnlyDictionary<string, string?> channelByDll);
+        IReadOnlyDictionary<string, string?> channelByDll, string? ngxBasePath = null);
 
     /// <summary>SHA-256 of a file, or null if unreadable.</summary>
     string? HashFile(string path);
@@ -176,7 +177,7 @@ public class OverrideManifestService : IOverrideManifestService
 
     public List<OverrideStatus> Evaluate(
         IReadOnlyDictionary<string, string?> installedByDll,
-        IReadOnlyDictionary<string, string?> channelByDll)
+        IReadOnlyDictionary<string, string?> channelByDll, string? ngxBasePath = null)
     {
         var results = new List<OverrideStatus>();
 
@@ -213,12 +214,7 @@ public class OverrideManifestService : IOverrideManifestService
             var installedHashMatches = false;
             if (!string.IsNullOrWhiteSpace(rec.Sha256))
             {
-                var ngxCopy = FindInstalledCopy(rec);
-                if (ngxCopy != null)
-                {
-                    var hash = HashFile(ngxCopy);
-                    installedHashMatches = string.Equals(hash, rec.Sha256, StringComparison.OrdinalIgnoreCase);
-                }
+                installedHashMatches = InstalledCopiesMatch(rec, ngxBasePath);
             }
             status.BytesMatch = installedHashMatches;
 
@@ -233,6 +229,11 @@ public class OverrideManifestService : IOverrideManifestService
                 status.Explanation =
                     $"Cannot re-apply {rec.Version}: the imported file is gone from {rec.SourcePath}.";
             }
+            else if (!string.Equals(HashFile(rec.SourcePath), rec.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                status.Disposition = OverrideDisposition.SourceChanged;
+                status.Explanation = $"The file for {rec.Version} changed or cannot be read. Check it and import it again.";
+            }
             else
             {
                 status.Disposition = OverrideDisposition.NeedsReassert;
@@ -246,35 +247,16 @@ public class OverrideManifestService : IOverrideManifestService
     }
 
     /// <summary>
-    /// Locates the imported .bin inside NGX for a record, so its bytes can be hashed. Returns null
-    /// when the expected path does not exist.
+    /// Every generic payload must still match, not just the first file returned by the OS.
     /// </summary>
-    private static string? FindInstalledCopy(OverrideRecord rec)
+    private bool InstalledCopiesMatch(OverrideRecord rec, string? ngxBasePath)
     {
-        try
-        {
-            if (!NgxModelLayout.ComponentDirByDll.TryGetValue(rec.DllName, out var componentDir))
-                return null;
-
-            // Must match where the import actually wrote — same writable-base rule, not the raw
-            // candidate list (whose first entry is the unwritable driver store).
-            var ngxBase = NgxPathResolver.GetWritableBase(null);
-            if (string.IsNullOrEmpty(ngxBase))
-                return null;
-
-            var filesDir = NgxModelLayout.GetComponentFilesDir(
-                ngxBase, componentDir, rec.PackedFolder, rec.Staging);
-
-            if (!Directory.Exists(filesDir))
-                return null;
-
-            return Directory.GetFiles(filesDir, "*.bin").FirstOrDefault();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"FindInstalledCopy failed for {rec.DllName}: {ex.Message}");
-            return null;
-        }
+        var ngxBase = NgxPathResolver.GetWritableBase(ngxBasePath);
+        if (string.IsNullOrEmpty(ngxBase) || !NgxModelLayout.ComponentDirByDll.TryGetValue(rec.DllName, out var dir))
+            return false;
+        var files = NgxModelLayout.GetComponentFilesDir(ngxBase, dir, rec.PackedFolder, rec.Staging);
+        return NgxModelLayout.GetBinFileNames().All(name =>
+            string.Equals(HashFile(Path.Combine(files, name)), rec.Sha256, StringComparison.OrdinalIgnoreCase));
     }
 
     public string? HashFile(string path)

@@ -56,24 +56,16 @@ public static class StreamlineOverrideService
                 continue;
             }
 
-            var srcSize = new FileInfo(srcDll).Length;
             foreach (var payloadName in NgxModelLayout.GetStreamlinePayloadFileNames())
             {
                 var dest = Path.Combine(filesDir, payloadName);
                 try
                 {
-                    File.Copy(srcDll, dest, true);
+                    OperationGuard.CopyVerified(srcDll, dest);
                 }
                 catch (Exception ex)
                 {
                     skipped.Add($"{dllName}: copy to {payloadName} failed: {ex.Message}");
-                    continue;
-                }
-
-                if (!OperationGuard.VerifyFile(dest, srcSize))
-                {
-                    try { File.Delete(dest); } catch { }
-                    skipped.Add($"{dllName}: post-copy verification failed for {payloadName}");
                     continue;
                 }
 
@@ -116,16 +108,12 @@ public static class StreamlineOverrideService
                         .Select(n => (name: n, v: NgxModelLayout.DecodePackedVersion(n)))
                         .Where(t => t.v != null)
                         .OrderByDescending(t => t.v)
-                        .FirstOrDefault()
+                        .FirstOrDefault(t => NgxModelLayout.GetStreamlinePayloadFileNames()
+                            .Any(p => File.Exists(Path.Combine(versionsRoot, t.name, NgxModelLayout.FilesLeaf, p))))
                     : default;
 
-                if (packed.name == null) continue;
-
-                var filesDir = NgxModelLayout.GetComponentFilesDir(ngxBasePath, dir, packed.name, staging);
-                var hasPayload = NgxModelLayout.GetStreamlinePayloadFileNames()
-                    .Any(p => File.Exists(Path.Combine(filesDir, p)));
-                if (hasPayload && packed.v != null)
-                    result.Add(new InstalledPlugin(dir, packed.v!.ToString(3)));
+                if (packed.v != null)
+                    result.Add(new InstalledPlugin(dir, packed.v.ToString(3)));
             }
         }
         catch (Exception ex) { Debug.WriteLine($"InstalledPlugins: error: {ex.Message}"); }

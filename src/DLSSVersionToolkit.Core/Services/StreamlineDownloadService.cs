@@ -22,7 +22,8 @@ public interface IStreamlineDownloadService
     Task<string?> DownloadLatestAsync(IProgress<int>? progress = null, CancellationToken ct = default);
     string? GetCachedDownloadPath();
     string? GetCachedSdkVersion();
-    Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default);
+    Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default,
+        string? ngxRoot = null);
     /// <summary>Returns count of cached downloads and total size in bytes.</summary>
     (int Count, long TotalBytes) GetCacheInfo();
     /// <summary>Removes all cached downloads older than the latest N, keeping the most recent keepCount versions.</summary>
@@ -32,9 +33,11 @@ public interface IStreamlineDownloadService
 public class StreamlineDownloadService : IStreamlineDownloadService
 {
     private static readonly HttpClient _http;
-    private static readonly string CacheDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DLSSVersionToolkit", "StreamlineDownloads");
+    private readonly string CacheDir;
+
+    public StreamlineDownloadService(string? cacheDirectory = null) =>
+        CacheDir = cacheDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "DLSSVersionToolkit", "StreamlineDownloads");
 
     static StreamlineDownloadService()
     {
@@ -172,6 +175,7 @@ public class StreamlineDownloadService : IStreamlineDownloadService
             if (_cachedDownloadPath == destPath) _cachedDownloadPath = null;
         }
 
+        var filePath = destPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, latest.DownloadUrl);
@@ -184,7 +188,6 @@ public class StreamlineDownloadService : IStreamlineDownloadService
             }
 
             var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-            var filePath = destPath + ".tmp";
 
             await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
             await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
@@ -208,27 +211,14 @@ public class StreamlineDownloadService : IStreamlineDownloadService
             fileStream.Close();
             contentStream.Close();
 
-            // Use Copy + Delete instead of Move (Move can fail across drives or with file locks)
-            File.Copy(filePath, destPath, true);
-            File.Delete(filePath);
-
-            // Post-download verification: check file size matches. Mirrors DlssDownloadService —
-            // a truncated zip used to be cached here and only exploded later at extract time
-            // with Console.Error output the UI never sees (v0.0.57).
-            if (!OperationGuard.VerifyFile(destPath, totalRead))
+            if ((totalBytes >= 0 && totalBytes != totalRead) || !OperationGuard.VerifyFile(filePath, totalRead)
+                || !ZipHasX64Bin(filePath))
             {
-                Console.Error.WriteLine($"Downloaded file verification failed: {destPath} (expected {totalRead} bytes)");
-                try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                Console.Error.WriteLine("Streamline download incomplete or missing x64 nvngx_dlss.dll.");
                 return null;
             }
-
-            if (!ZipHasX64Bin(destPath))
-            {
-                Console.Error.WriteLine($"Downloaded Streamline zip has no x64 nvngx_dlss.dll: {destPath}");
-                try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
-                return null;
-            }
-
+            ct.ThrowIfCancellationRequested();
+            File.Move(filePath, destPath, overwrite: true);
             _cachedDownloadPath = destPath;
             Console.Error.WriteLine($"Streamline download complete: {destPath} ({totalRead} bytes)");
 
@@ -240,24 +230,25 @@ public class StreamlineDownloadService : IStreamlineDownloadService
         catch (UnauthorizedAccessException ex)
         {
             Console.Error.WriteLine($"Access denied writing to Streamline cache directory: {ex.Message}");
-            try { if (File.Exists(destPath + ".tmp")) File.Delete(destPath + ".tmp"); } catch { }
             return null;
         }
         catch (IOException ex)
         {
             Console.Error.WriteLine($"IO error during Streamline download: {ex.Message}");
-            try { if (File.Exists(destPath + ".tmp")) File.Delete(destPath + ".tmp"); } catch { }
             return null;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Streamline download failed: {ex.Message}");
-            try { if (File.Exists(destPath + ".tmp")) File.Delete(destPath + ".tmp"); } catch { }
             return null;
+        }
+        finally
+        {
+            try { File.Delete(filePath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
-    public string? GetCachedDownloadPath() => _cachedDownloadPath;
+    public string? GetCachedDownloadPath() => ResolveNewestCachedZip();
 
     private static readonly System.Text.RegularExpressions.Regex X64AssetName =
         new(@"^streamline-sdk-v?\d+(\.\d+){1,3}\.zip$",
@@ -279,39 +270,7 @@ public class StreamlineDownloadService : IStreamlineDownloadService
     /// one folder down). A cached zip failing this was fetched by a pre-v0.76 build that picked the
     /// aarch64 asset; it is discarded rather than trusted.
     /// </summary>
-    public static bool ZipHasX64Bin(string zipPath)
-    {
-        try
-        {
-            using var zip = System.IO.Compression.ZipFile.OpenRead(zipPath);
-            foreach (var entry in zip.Entries)
-            {
-                var parts = entry.FullName.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
-                var n = parts.Length;
-                if (n is < 3 or > 4) continue;
-                if (!parts[n - 1].Equals("nvngx_dlss.dll", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!parts[n - 2].Equals("x64", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!parts[n - 3].Equals("bin", StringComparison.OrdinalIgnoreCase)) continue;
-
-                // Only the headers matter: read a bounded prefix, not the whole DLL (this runs on
-                // every scan via ResolveNewestCachedZip).
-                using var s = entry.Open();
-                var head = new byte[4096];
-                var got = 0;
-                int r;
-                while (got < head.Length && (r = s.Read(head, got, head.Length - got)) > 0) got += r;
-                // Any x64 hit qualifies; a non-x64 entry does not end the search, so the verdict
-                // never depends on zip enumeration order.
-                if (OperationGuard.ReadPeMachine(head.AsSpan(0, got).ToArray()) == OperationGuard.MachineAmd64)
-                    return true;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"Streamline cache zip unreadable ({zipPath}): {ex.Message}");
-        }
-        return false;
-    }
+    public static bool ZipHasX64Bin(string zipPath) => OperationGuard.HasX64MainDll(zipPath, streamline: true);
 
     /// <summary>Parses "streamline-sdk-2.12.0.zip" → "2.12.0". Null if not that shape.</summary>
     public static string? ParseVersionFromZipName(string fileName)
@@ -345,7 +304,7 @@ public class StreamlineDownloadService : IStreamlineDownloadService
 
     private string? ResolveNewestCachedZip()
     {
-        if (_cachedDownloadPath != null && File.Exists(_cachedDownloadPath))
+        if (_cachedDownloadPath != null && File.Exists(_cachedDownloadPath) && IsX64ZipCached(_cachedDownloadPath))
             return _cachedDownloadPath;
 
         if (!Directory.Exists(CacheDir)) return null;
@@ -364,7 +323,8 @@ public class StreamlineDownloadService : IStreamlineDownloadService
         return zip != null ? ParseVersionFromZipName(Path.GetFileName(zip)) : null;
     }
 
-    public Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default)
+    public Task<UpgradeOperation?> SyncFromCachedSdkAsync(IProgress<int>? progress = null, CancellationToken ct = default,
+        string? ngxRoot = null)
     {
         // Session download first, else newest zip already on disk (survives restart).
         var zipPath = ResolveNewestCachedZip();
@@ -376,7 +336,7 @@ public class StreamlineDownloadService : IStreamlineDownloadService
         _cachedDownloadPath = zipPath;
 
         // One write-root rule for the whole app (see DlssDownloadService twin).
-        var ngxBasePath = NgxPathResolver.GetWritableBase(null);
+        var ngxBasePath = NgxPathResolver.GetWritableBase(ngxRoot);
         if (string.IsNullOrEmpty(ngxBasePath))
             return Task.FromResult<UpgradeOperation?>(null);
 
@@ -412,13 +372,13 @@ public class StreamlineDownloadService : IStreamlineDownloadService
     {
         // Try bin/x64/ first (standard Streamline SDK layout)
         var dllPath = Path.Combine(rootDir, "bin", "x64", "nvngx_dlss.dll");
-        if (File.Exists(dllPath)) return Path.Combine(rootDir, "bin", "x64");
+        if (OperationGuard.VerifyDllSignature(dllPath)) return Path.GetDirectoryName(dllPath);
 
         // Try looking inside a subfolder (some releases have a top-level folder)
         foreach (var dir in Directory.GetDirectories(rootDir))
         {
             dllPath = Path.Combine(dir, "bin", "x64", "nvngx_dlss.dll");
-            if (File.Exists(dllPath)) return Path.Combine(dir, "bin", "x64");
+            if (OperationGuard.VerifyDllSignature(dllPath)) return Path.GetDirectoryName(dllPath);
         }
 
         // No recursive "any nvngx_dlss.dll anywhere" fallback (removed v0.76): in a multi-arch SDK

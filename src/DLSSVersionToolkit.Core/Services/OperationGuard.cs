@@ -137,6 +137,54 @@ public static class OperationGuard
         return BitConverter.ToUInt16(data, peOffset + 4);
     }
 
+    internal static bool HasX64MainDll(string zipPath, bool streamline)
+    {
+        try
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(zipPath);
+            foreach (var entry in zip.Entries)
+            {
+                if (entry.Length < 1024 || !entry.FullName.EndsWith("nvngx_dlss.dll", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var parts = entry.FullName.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (!parts[^1].Equals("nvngx_dlss.dll", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (streamline && (parts.Length is < 3 or > 4 ||
+                    !parts[^2].Equals("x64", StringComparison.OrdinalIgnoreCase) ||
+                    !parts[^3].Equals("bin", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                using var stream = entry.Open();
+                var header = new byte[Math.Min(entry.Length, 4096)];
+                stream.ReadExactly(header);
+                if (ReadPeMachine(header) == MachineAmd64)
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Unreadable SDK archive {zipPath}: {ex.Message}");
+        }
+        return false;
+    }
+
+    internal static void CopyVerified(string source, string destination)
+    {
+        var staged = destination + $".{Guid.NewGuid():N}.partial";
+        try
+        {
+            var size = new FileInfo(source).Length;
+            File.Copy(source, staged);
+            if (!VerifyFile(staged, size))
+                throw new IOException($"Incomplete copy of {source}.");
+            File.Move(staged, destination, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(staged)) File.Delete(staged);
+        }
+    }
+
     /// <summary>
     /// Verifies that a file at <paramref name="filePath"/> is an x64 PE image: minimum 1024 bytes,
     /// <c>MZ</c> at offset 0, <c>PE\0\0</c> at the DOS-header offset, and COFF Machine =

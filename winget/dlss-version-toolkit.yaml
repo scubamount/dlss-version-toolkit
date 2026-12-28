@@ -1,8 +1,9 @@
 PackageIdentifier: DLSSVersionToolkit.DLSSVersionToolkit
-PackageVersion: 0.79
+PackageVersion: "0.79"
+PackageLocale: en-US
 PackageName: DLSS Version Toolkit
 Publisher: Scubamount
-License: MIT
+License: Apache-2.0
 ShortDescription: Windows GUI for checking, upgrading, and syncing NVIDIA DLSS versions
 Description: A WPF application for checking, upgrading, and syncing NVIDIA DLSS versions across NGX Release, NGX Staging, AnWave, and Streamline SDK sources. Features one-click Update All, AnWave auto-setup, export to CSV/JSON, system tray integration, and hardened file operations with automatic rollback.
 Tags:
@@ -14,11 +15,12 @@ Tags:
   - Version
   - Upgrade
 Installers:
-  - InstallerType: exe
+  - InstallerType: portable
     Architecture: x64
-  InstallerUrl: https://github.com/scubamount/dlss-version-toolkit/releases/download/v0.79/DLSSVersionToolkit.exe
-  InstallerSha256: bb83e82e9ceee9f96ff6533769b7be6aa9032262edde2fc8af59505f80961370
+    InstallerUrl: https://github.com/scubamount/dlss-version-toolkit/releases/download/v0.79/DLSSVersionToolkit.exe
+    InstallerSha256: bb83e82e9ceee9f96ff6533769b7be6aa9032262edde2fc8af59505f80961370
     Dependencies:
-      - PackageIdentifier: Microsoft.DotNet.Runtime.9
+      PackageDependencies:
+        - PackageIdentifier: Microsoft.DotNet.DesktopRuntime.9
 ManifestType: singleton
-ManifestVersion: 1.1.0
+ManifestVersion: 1.9.0

@@ -16,6 +16,7 @@ public class ScanService : IScanService
     private readonly IVersionComparer _versionComparer;
     private readonly ISettingsService _settingsService;
     private readonly OtaCacheScanner _otaCacheScanner;
+    private readonly IOverrideManifestService? _overrides;
 
     public ScanService(
         INgxScanner ngxScanner,
@@ -23,7 +24,8 @@ public class ScanService : IScanService
         IStreamlineScanner streamlineScanner,
         IVersionComparer versionComparer,
         ISettingsService settingsService,
-        OtaCacheScanner? otaCacheScanner = null)
+        OtaCacheScanner? otaCacheScanner = null,
+        IOverrideManifestService? overrides = null)
     {
         _ngxScanner = ngxScanner;
         _globalScanner = globalScanner;
@@ -33,6 +35,7 @@ public class ScanService : IScanService
         // Optional so the existing test constructions keep compiling; it is stateless and
         // read-only, so a default instance is always correct rather than merely convenient.
         _otaCacheScanner = otaCacheScanner ?? new OtaCacheScanner();
+        _overrides = overrides;
     }
 
     public async Task<ScanResult> ScanAllAsync(string? ngxBasePath = null, string? anWavePath = null, string? streamlinePath = null)
@@ -80,9 +83,11 @@ public class ScanService : IScanService
         // "one row per source name", which is right when a source contributes a single row —
         // but the OTA cache holds MANY versions under one source tag, and per-source dedup would
         // silently keep the first and discard the rest. Dedup here is by (Source, BuildID).
+        var localNr = _overrides?.Load().Overrides.FirstOrDefault(o =>
+            string.Equals(o.DllName, "nvngx_dlssnr.dll", StringComparison.OrdinalIgnoreCase));
         foreach (var path in ngxCandidates)
         {
-            var harvested = _otaCacheScanner.ToEntries(_otaCacheScanner.Harvest(path, scanErrors));
+            var harvested = _otaCacheScanner.ToEntries(_otaCacheScanner.Harvest(path, scanErrors, localNr));
             foreach (var entry in harvested)
             {
                 if (!result.Sources.Any(s =>

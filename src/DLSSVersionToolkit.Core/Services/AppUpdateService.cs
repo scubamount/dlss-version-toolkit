@@ -374,9 +374,14 @@ public class AppUpdateService
         catch (Exception ex)
         {
             // Rollback: put the original back so the install stays launchable.
-            try { File.Move(oldPath, currentExePath); }
-            catch { /* .old remains; still recoverable manually */ }
             TryDelete(stagedPath);
+            try { File.Move(oldPath, currentExePath); }
+            catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
+            {
+                return AppUpdateResult.Failed(
+                    $"The update failed: {ex.Message}\nThe previous version could not be restored: {restoreError.Message}\n\n" +
+                    $"Close the app and restore the previous executable from {oldPath}, or download it from {ReleasesPageUrl}.");
+            }
             return AppUpdateResult.Failed(
                 $"Could not move the new executable into place: {ex.Message}\n\n" +
                 "The previous version has been restored.\n\n" +

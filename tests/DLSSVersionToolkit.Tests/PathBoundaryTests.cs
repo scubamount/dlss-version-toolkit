@@ -41,7 +41,7 @@ public class PathBoundaryTests
 
     private sealed class UnusedBackupService : Core.Services.IBackupService
     {
-        public string? CreateBackup(string releaseFolderPath, string versionsParentPath) =>
+        public string? CreateBackup(string releaseFolderPath, string versionsParentPath, bool deferCleanup = false) =>
             throw new InvalidOperationException("Backup should not be attempted for a rejected path.");
 
         public bool RestoreBackup(string backupPath, string releaseFolderPath) =>
