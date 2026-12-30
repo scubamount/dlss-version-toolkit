@@ -1,4 +1,5 @@
 using System.Reflection.PortableExecutable;
+using System.Security.Cryptography.X509Certificates;
 using DLSSVersionToolkit.Core.Services;
 
 namespace DLSSVersionToolkit.Tests;
@@ -12,6 +13,14 @@ public class AuthenticodeTests
             if (!OperatingSystem.IsWindows()) Skip = "Requires Windows trust provider and signed Microsoft test host";
         }
     }
+
+    [Theory]
+    [InlineData("CN=NVIDIA Corporation, OU=1-G, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US", true)]
+    [InlineData("CN=NVIDIA Fans Ltd, O=NVIDIA Fans Ltd, C=US", false)]
+    [InlineData("CN=NVIDIA Corporation, O=Example Ltd, C=US", false)]
+    [InlineData("CN=\"Example, O=NVIDIA Corporation\", O=Example Ltd, C=US", false)]
+    public void OnlyTheNvidiaCorporationOrganizationIsAccepted(string subject, bool accepted) =>
+        Assert.Equal(accepted, WindowsAuthenticodeVerifier.IsNvidia(new X500DistinguishedName(subject)));
 
     [WindowsFact]
     public void SignedMicrosoftHostPassesTrustButNotPublisherCheck()

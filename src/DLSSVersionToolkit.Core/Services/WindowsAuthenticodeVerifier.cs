@@ -35,8 +35,16 @@ public interface IAuthenticodeVerifier
 /// </summary>
 public class WindowsAuthenticodeVerifier : IAuthenticodeVerifier
 {
-    /// <summary>Accepted signer organizations, matched case-insensitively against the subject.</summary>
-    private static readonly string[] AcceptedSigners = { "NVIDIA" };
+    private const string OrganizationOid = "2.5.4.10", AcceptedOrganization = "NVIDIA Corporation";
+
+    /// <summary>
+    /// True when the certificate's organization is NVIDIA Corporation. The certificate authority checks
+    /// that field, and NVIDIA keeps it the same while the unit (OU) changes between releases.
+    /// </summary>
+    internal static bool IsNvidia(X500DistinguishedName subject) =>
+        subject.EnumerateRelativeDistinguishedNames().Any(part =>
+            !part.HasMultipleElements && part.GetSingleElementType().Value == OrganizationOid &&
+            string.Equals(part.GetSingleElementValue(), AcceptedOrganization, StringComparison.OrdinalIgnoreCase));
 
     public AuthenticodeResult Verify(string filePath)
     {
@@ -134,7 +142,7 @@ public class WindowsAuthenticodeVerifier : IAuthenticodeVerifier
                 return new AuthenticodeResult { Detail = "File is altered or untrusted: no verified signer." };
             var context = Marshal.PtrToStructure<ProviderCertificate>(signer.Certificates).Context;
             using var cert = new X509Certificate2(context);
-            var trusted = AcceptedSigners.Any(s => cert.Subject.Contains(s, StringComparison.OrdinalIgnoreCase));
+            var trusted = IsNvidia(cert.SubjectName);
             return new AuthenticodeResult
             {
                 IsValid = trusted,
