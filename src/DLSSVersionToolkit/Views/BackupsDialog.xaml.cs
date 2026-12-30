@@ -83,10 +83,13 @@ public partial class BackupsDialog : Window
         ThemedMessageBox.Show(
             restored
                 ? "NGX DLLs restored successfully. Restart your game for the change to take effect."
-                : "Restore failed. Your previous DLLs are in the safety backup.\n\n" +
+                : _backupService.UnrestoredFolder is { } aside
+                    ? $"Restore and rollback failed. The previous folder is at {aside}.\n\n" +
+                      $"Close any running game and restore the safety backup from this window:\n{safety}"
+                    : $"Restore failed. Your previous DLLs are in the safety backup at {safety}.\n\n" +
                   "What to do: close any running game — it can hold an NGX DLL open — then restore again.",
             "NGX Backups",
-            restored ? MessageBoxButton.OK : MessageBoxButton.OK,
+            MessageBoxButton.OK,
             restored ? MessageBoxImage.Information : MessageBoxImage.Error);
 
         // Refresh the list — restore created a new safety backup.

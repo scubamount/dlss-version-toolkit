@@ -7,6 +7,7 @@ public interface IBackupService
 {
 	string? CreateBackup(string releaseFolderPath, string versionsParentPath, bool deferCleanup = false);
 	bool RestoreBackup(string backupPath, string releaseFolderPath);
+	string? UnrestoredFolder => null;
 	/// <summary>Deletes backups beyond the newest <paramref name="keepCount"/>; returns how many were removed.</summary>
 	int CleanupOldBackups(string versionsParentPath, int keepCount = BackupService.DefaultKeepCount);
 	/// <summary>Verifies that a backup directory exists, contains files, and optionally matches expected file count.</summary>
@@ -18,6 +19,11 @@ public sealed record BackupEntry(string Path, DateTime Timestamp, int FileCount)
 
 public class BackupService : IBackupService
 {
+    private readonly Action<string, string> _move;
+    public BackupService() : this(Directory.Move) { }
+    internal BackupService(Action<string, string> move) => _move = move;
+    public string? UnrestoredFolder { get; private set; }
+
     // Canonical backup-folder prefix and restore-aside suffix live on NgxScanner, because the
     // SCANNER is the component that must skip these folders. Duplicating the literal here is
     // how a producer and its skip-filter drift apart (rename the prefix, the scanner silently
@@ -118,6 +124,7 @@ public class BackupService : IBackupService
 
     public bool RestoreBackup(string backupPath, string releaseFolderPath)
     {
+        UnrestoredFolder = null;
         if (string.IsNullOrEmpty(backupPath) || string.IsNullOrEmpty(releaseFolderPath))
             return false;
 
@@ -137,14 +144,22 @@ public class BackupService : IBackupService
                 return false;
 
             if (Directory.Exists(releaseFolderPath))
-                Directory.Move(releaseFolderPath, aside);
+            {
+                _move(releaseFolderPath, aside);
+                UnrestoredFolder = aside;
+            }
             try
             {
-                Directory.Move(staged, releaseFolderPath);
+                _move(staged, releaseFolderPath);
+                UnrestoredFolder = null;
             }
             catch
             {
-                if (Directory.Exists(aside)) Directory.Move(aside, releaseFolderPath);
+                if (UnrestoredFolder != null)
+                {
+                    _move(aside, releaseFolderPath);
+                    UnrestoredFolder = null;
+                }
                 throw;
             }
 

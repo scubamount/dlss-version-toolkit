@@ -146,10 +146,19 @@ public sealed class DrsBaselineStore
         }
     }
 
-    /// <summary>True when this profile already has a captured entry (so it must not be re-captured).</summary>
     public bool HasProfile(string profileKey)
     {
         lock (_lock) return Load().Profiles.ContainsKey(profileKey);
+    }
+
+    // Older profiles may predate a managed setting. Only those settings are still safe to capture.
+    internal IReadOnlyList<uint> MissingIds(string profileKey)
+    {
+        lock (_lock)
+        {
+            if (!Load().Profiles.TryGetValue(profileKey, out var captured)) return ManagedSettingIds;
+            return ManagedSettingIds.Where(id => !captured.ContainsKey(id)).ToArray();
+        }
     }
 
     /// <summary>
@@ -161,8 +170,11 @@ public sealed class DrsBaselineStore
         lock (_lock)
         {
             var baseline = Load();
-            if (baseline.Profiles.ContainsKey(profileKey)) return;
-            baseline.Profiles[profileKey] = new Dictionary<uint, uint?>(values);
+            if (!baseline.Profiles.TryGetValue(profileKey, out var captured))
+                baseline.Profiles[profileKey] = new Dictionary<uint, uint?>(values);
+            else
+                foreach (var (id, value) in values)
+                    captured.TryAdd(id, value);
         }
     }
 
@@ -223,9 +235,7 @@ public sealed class DrsBaselineStore
         {
             var dir = System.IO.Path.GetDirectoryName(BaselinePath);
             if (dir != null) Directory.CreateDirectory(dir);
-            var tmp = BaselinePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(baseline, JsonOptions));
-            File.Move(tmp, BaselinePath, overwrite: true);
+            AtomicFile.WriteAllText(BaselinePath, JsonSerializer.Serialize(baseline, JsonOptions));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

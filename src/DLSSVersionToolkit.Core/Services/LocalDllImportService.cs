@@ -44,6 +44,10 @@ public class LocalImportResult
     /// report that displays a headline total its own breakdown does not add up to.
     /// </summary>
     public int TotalFilesWrittenFromComponents => Components.Sum(c => c.TotalFilesWritten);
+
+    internal string PartialImportDetail =>
+        (Landed ? $" Import stopped after writing {FilesWritten.Count} file(s)." : "") +
+        (BackupPath != null ? $" Previous files are backed up at {BackupPath}." : "");
 }
 
 public class ImportedComponent
@@ -238,106 +242,87 @@ public class LocalDllImportService : ILocalDllImportService
                     Version = version,
                     PackedFolder = packed
                 };
-
-                // --- 1. The .bin payloads the NGX loader reads -------------------------------
-                var filesDir = NgxModelLayout.GetComponentFilesDir(ngxBase, componentDir, packed, staging);
-                if (!OperationGuard.EnsureDirectoryExists(filesDir))
-                {
-                    result.Skipped.Add($"{dllName}: could not create {filesDir}");
-                    continue;
-                }
-
-                foreach (var binName in NgxModelLayout.GetBinFileNames())
-                {
-                    var destBin = Path.Combine(filesDir, binName);
-                    BackupIfExists(destBin, ngxBase, backupRoot, result);
-                    OperationGuard.CopyVerified(srcDll, destBin);
-                    result.FilesWritten.Add(destBin);
-                    component.BinFilesWritten++;
-                }
-
-                // --- 2. The override-tree copy, real DLL name, for the components the reference
-                //        tool actually writes there (dlssg / dlssd / deepdvc; never SR) ---------
-                if (alsoWriteOverrideTree &&
-                    OverrideTreeDlls.Contains(dllName, StringComparer.OrdinalIgnoreCase))
-                {
-                    var overrideDir = Path.Combine(
-                        staging ? Path.Combine(ngxBase, "Staging") : ngxBase,
-                        "models", "dlss_override", "versions", packed,
-                        NgxModelLayout.FilesLeaf, OverrideAppIdFolder);
-
-                    if (OperationGuard.EnsureDirectoryExists(overrideDir))
-                    {
-                        var destDll = Path.Combine(overrideDir, dllName);
-                        BackupIfExists(destDll, ngxBase, backupRoot, result);
-                        OperationGuard.CopyVerified(srcDll, destDll);
-                        result.FilesWritten.Add(destDll);
-                        component.OverrideFilesWritten++;
-                    }
-                    else
-                    {
-                        result.Skipped.Add($"{dllName}: could not create {overrideDir}");
-                    }
-                }
-
-                // A component that landed nothing is NOT an import. It stays out of Components (so
-                // the reported count cannot overstate the run) and its reason is already in Skipped.
-                if (!component.Landed)
-                {
-                    result.Skipped.Add($"{dllName}: no files written, not imported");
-                    continue;
-                }
-
-                result.Components.Add(component);
-
-                // Record the assertion. This is what makes the import survive a later Update All:
-                // without a record, the next sync overwrites it and nothing knows it ever happened.
-                // Gated on Landed (files in EITHER tree), not on bins alone — a component whose
-                // bins failed verification but whose override copy succeeded has a file on disk,
-                // and skipping the record there is the exact silent-overwrite this manifest exists
-                // to stop.
-                try
-                {
-                    _manifest?.RecordImport(dllName, version, srcDll, packed, staging);
-                }
-                catch (Exception ex)
-                {
-                    // Manifest trouble must not fail a successful copy, but it MUST be visible —
-                    // a silent miss here is what re-breaks Update All preservation.
-                    result.Skipped.Add($"{dllName}: imported, but recording the override failed ({ex.Message})");
-                }
+                WriteComponent(component, srcDll, ngxBase, backupRoot, staging, alsoWriteOverrideTree, result);
             }
         }
         catch (UnauthorizedAccessException ex)
         {
-            // NOT an elevation prompt. Every write here is inside an allowlisted write root
-            // (ProgramData / AppData NVIDIA\NGX), which a normal user owns — v0.0.53 proved the
-            // v0.0.52 "run as Administrator" advice was chasing a path problem. What genuinely
-            // denies a write in these roots is a file held open by a running game or a read-only
-            // attribute, so say that instead of sending the user to elevate for no reason.
-            result.ErrorMessage =
-                $"Access denied writing to {ngxBase} ({ex.Message}). Close any running game — " +
-                "it can hold an NGX DLL open — then try again.";
+            result.ErrorMessage = $"Access denied writing to {ngxBase} ({ex.Message}). Close any running game " +
+                "that may be holding an NGX DLL open and retry." + result.PartialImportDetail;
             return result;
         }
         catch (Exception ex)
         {
-            result.ErrorMessage = $"Import failed: {ex.Message}";
+            result.ErrorMessage = $"Import failed: {ex.Message}" + result.PartialImportDetail;
             Debug.WriteLine($"LocalDllImportService.ImportFromFolder: {ex}");
             return result;
         }
 
-
-        // Success means at least one component actually landed. A run that skipped everything is a
-        // failure with a reason, never a silent green — the swallowed-failure lesson from v0.0.42.
-        // One predicate (LocalImportResult.Landed) so callers cannot ask a different question.
         result.Success = result.Landed;
-        if (!result.Success && string.IsNullOrEmpty(result.ErrorMessage))
+        if (!result.Success)
             result.ErrorMessage = result.Skipped.Count > 0
                 ? $"No DLLs imported. {string.Join("; ", result.Skipped)}"
                 : "No DLLs imported.";
-
         return result;
+    }
+
+    internal void WriteComponent(ImportedComponent component, string srcDll, string ngxBase, string backupRoot,
+        bool staging, bool alsoWriteOverrideTree, LocalImportResult result)
+    {
+        var dllName = component.DllName;
+        var packed = component.PackedFolder;
+        try
+        {
+            var filesDir = NgxModelLayout.GetComponentFilesDir(ngxBase, component.ComponentDir, packed, staging);
+            if (!OperationGuard.EnsureDirectoryExists(filesDir))
+            {
+                result.Skipped.Add($"{dllName}: could not create {filesDir}");
+                return;
+            }
+
+            foreach (var binName in NgxModelLayout.GetBinFileNames())
+            {
+                var destBin = Path.Combine(filesDir, binName);
+                BackupIfExists(destBin, ngxBase, backupRoot, result);
+                OperationGuard.CopyVerified(srcDll, destBin);
+                result.FilesWritten.Add(destBin);
+                component.BinFilesWritten++;
+            }
+
+            if (!alsoWriteOverrideTree || !OverrideTreeDlls.Contains(dllName, StringComparer.OrdinalIgnoreCase))
+                return;
+
+            var overrideDir = Path.Combine(
+                staging ? Path.Combine(ngxBase, "Staging") : ngxBase,
+                "models", "dlss_override", "versions", packed, NgxModelLayout.FilesLeaf, OverrideAppIdFolder);
+            if (!OperationGuard.EnsureDirectoryExists(overrideDir))
+            {
+                result.Skipped.Add($"{dllName}: could not create {overrideDir}");
+                return;
+            }
+
+            var destDll = Path.Combine(overrideDir, dllName);
+            BackupIfExists(destDll, ngxBase, backupRoot, result);
+            OperationGuard.CopyVerified(srcDll, destDll);
+            result.FilesWritten.Add(destDll);
+            component.OverrideFilesWritten++;
+        }
+        finally
+        {
+            // An exception on the second destination must not orphan the first import.
+            if (component.Landed)
+            {
+                result.Components.Add(component);
+                try
+                {
+                    _manifest?.RecordImport(dllName, component.Version, srcDll, packed, staging);
+                }
+                catch (Exception ex)
+                {
+                    result.Skipped.Add($"{dllName}: imported, but recording the override failed ({ex.Message})");
+                }
+            }
+        }
     }
 
     /// <summary>
