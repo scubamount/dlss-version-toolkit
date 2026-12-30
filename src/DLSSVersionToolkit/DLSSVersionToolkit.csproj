@@ -11,9 +11,8 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows</TargetFramework>
-    <!-- Framework-dependent: users need .NET 9 Desktop Runtime. RollForward=LatestMajor
-         lets the app run on .NET 10+ when .NET 9 is no longer installed. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Framework-dependent: .NET 10 Desktop Runtime or a later major version. -->
     <RollForward>LatestMajor</RollForward>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

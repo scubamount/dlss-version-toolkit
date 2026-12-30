@@ -1,9 +1,11 @@
 version: 2
 
 updates:
-  # NuGet package updates (scans all .csproj under src/)
+  # NuGet package updates for the app, core and tests.
   - package-ecosystem: "nuget"
-    directory: "/src"
+    directories:
+      - "/src"
+      - "/tests"
     schedule:
       interval: "weekly"
       day: "monday"

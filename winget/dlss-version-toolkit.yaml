@@ -21,6 +21,6 @@ Installers:
     InstallerSha256: bb83e82e9ceee9f96ff6533769b7be6aa9032262edde2fc8af59505f80961370
     Dependencies:
       PackageDependencies:
-        - PackageIdentifier: Microsoft.DotNet.DesktopRuntime.9
+        - PackageIdentifier: Microsoft.DotNet.DesktopRuntime.10
 ManifestType: singleton
 ManifestVersion: 1.9.0
