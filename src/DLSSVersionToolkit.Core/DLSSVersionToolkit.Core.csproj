@@ -9,7 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="DLSSVersionToolkit.Tests" />
     <PackageReference Include="NvAPIWrapper.Net" Version="0.8.1.101" />
-    <PackageReference Include="SharpCompress" Version="0.50.11" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
 
 </Project>
