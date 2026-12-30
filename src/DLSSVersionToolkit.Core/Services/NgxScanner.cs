@@ -63,6 +63,11 @@ public class NgxScanner : INgxScanner
     public static IEnumerable<string> OrderVersionFoldersNewestFirst(IEnumerable<string> folderPaths) =>
         folderPaths.OrderByDescending(p =>
             NgxModelLayout.ParseVersionFolderName(Path.GetFileName(p)) ?? new Version(0, 0));
+
+    internal static IOrderedEnumerable<DLSSVersionEntry> ActiveFirst(IEnumerable<DLSSVersionEntry> entries) =>
+        entries.OrderByDescending(e => NgxModelLayout.ParseVersionFolderName(Path.GetFileName(e.Path)))
+            .ThenByDescending(e => VersionComparer.ParseLoose(e.DLSS));
+
     private static readonly string StagingSubPath = Path.Combine("Staging", ReleaseSubPath);
 
     public NgxScanner(INgxConfigParser configParser)
@@ -151,6 +156,6 @@ public class NgxScanner : INgxScanner
             errors?.Add($"Error scanning {basePath}: {ex.Message}");
         }
 
-        return results;
+        return results.Count < 2 ? results : ActiveFirst(results).ToList();
     }
 }

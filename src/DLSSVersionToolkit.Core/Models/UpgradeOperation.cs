@@ -22,4 +22,5 @@ public class UpgradeOperation
     public DateTime? CompletedAt { get; set; }
     public string ErrorMessage { get; set; } = "";
     public List<string> FilesCopied { get; set; } = new();
+    public List<string> Warnings { get; } = new();
 }

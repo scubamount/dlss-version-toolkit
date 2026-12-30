@@ -74,8 +74,8 @@ public class UpgradeService : IUpgradeService
             return operation;
         }
 
-        var latestRelease = releases.OrderByDescending(e => VersionComparer.ParseLoose(e.DLSS) ?? new Version(0, 0)).First();
-        var latestStaging = stagings.OrderByDescending(e => VersionComparer.ParseLoose(e.DLSS) ?? new Version(0, 0)).First();
+        var latestRelease = NgxScanner.ActiveFirst(releases).First();
+        var latestStaging = NgxScanner.ActiveFirst(stagings).First();
 
         if (!_versionComparer.IsNewer(latestStaging.DLSS, latestRelease.DLSS))
         {
@@ -99,7 +99,6 @@ public class UpgradeService : IUpgradeService
             GetNgxCandidatePaths(ngxBasePath), NgxPathResolver.GetWritableBase(ngxBasePath));
 
         // Find NGX Release across all candidate paths (similar to ScanService.ScanAllAsync)
-        var ngxScanner = new NgxScanner(new NgxConfigParser());
         List<DLSSVersionEntry>? releases = null;
         string? foundPath = null;
 
@@ -107,7 +106,7 @@ public class UpgradeService : IUpgradeService
         {
             try
             {
-                var found = ngxScanner.Scan(candidate).Where(e => e.Source == "NGX_Release").ToList();
+                var found = _ngxScanner.Scan(candidate).Where(e => e.Source == "NGX_Release").ToList();
                 if (found.Count > 0)
                 {
                     releases = found;
@@ -139,12 +138,13 @@ public class UpgradeService : IUpgradeService
             };
         }
 
+        var latestRelease = NgxScanner.ActiveFirst(releases).First();
         var operation = new UpgradeOperation
         {
             SourceType = sourceType,
             TargetType = "NGX_Release",
             SourcePath = sourcePath,
-            TargetPath = releases.OrderByDescending(e => VersionComparer.ParseLoose(e.DLSS) ?? new Version(0, 0)).First().Path
+            TargetPath = latestRelease.Path
         };
 
         var sourceVersions = ReadSourceVersions(sourcePath, sourceType);
@@ -155,26 +155,15 @@ public class UpgradeService : IUpgradeService
             return operation;
         }
 
-	var latestRelease = releases.OrderByDescending(e => VersionComparer.ParseLoose(e.DLSS) ?? new Version(0, 0)).First();
+        var onlyMissing = !_versionComparer.IsNewer(sourceVersions.DLSS, latestRelease.DLSS);
+        if (onlyMissing && !ShouldResyncForMissingDlls(operation.TargetPath, operation.SourcePath))
+        {
+            operation.Status = OperationStatus.Completed;
+            operation.ErrorMessage = "Source is not newer than NGX Release";
+            return operation;
+        }
 
-	if (!_versionComparer.IsNewer(sourceVersions.DLSS, latestRelease.DLSS))
-	{
-// Same version — but still sync if the SOURCE provides any DLL the target lacks (incomplete
-// install). The guard used to check only nvngx_dlss.dll while PerformSync writes all of
-// NgxDllNames, so a missing dlssg/dlssd/deepdvc never triggered recreation (v0.0.57). v0.64:
-// intersect with source presence — v0.63 grew the set with nvngx_dlssnr.dll, which no source
-// ships yet, so an unfulfillable "missing" kept every up-to-date install re-syncing forever.
-var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.SourcePath);
-		if (!needsResync)
-		{
-			operation.Status = OperationStatus.Completed;
-			operation.ErrorMessage = "Source is not newer than NGX Release";
-			return operation;
-		}
-		// DLL(s) the source can provide are missing — fall through to PerformSync to recreate them.
-	}
-
-        return PerformSync(operation, foundPath!, sourceVersions);
+        return PerformSync(operation, foundPath!, onlyMissing);
     }
 
     public UpgradeOperation SyncFromDlssSDK(string zipPath, string ngxBasePath)
@@ -295,6 +284,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			var destDll = FindDll(operation.TargetPath, dll)
 				?? Path.Combine(operation.TargetPath, dll);
 
+            if (KeepInstalled(operation, srcDll, destDll, onlyMissing: false)) continue;
 			if (!OperationGuard.VerifyDllSignature(srcDll))
 			{
 				throw new InvalidOperationException($"DLL {dll} failed signature verification");
@@ -312,7 +302,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 			operation.FilesCopied.Add("nvngx_package_config.txt");
 		}
 
-            if (!VerifyCopiedFiles(staging.Path, operation.TargetPath))
+            if (!VerifyCopiedFiles(staging.Path, operation.TargetPath, operation.FilesCopied))
             {
                 throw new InvalidOperationException("Post-copy verification failed");
             }
@@ -331,7 +321,18 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
         return operation;
     }
 
-    private UpgradeOperation PerformSync(UpgradeOperation operation, string ngxBasePath, DLSSVersionEntry source)
+    private bool KeepInstalled(UpgradeOperation operation, string source, string destination, bool onlyMissing)
+    {
+        if (!File.Exists(destination)) return false;
+        if (!onlyMissing && !_versionComparer.IsNewer(
+            DllVersionReader.ReadFileVersion(destination) ?? "", DllVersionReader.ReadFileVersion(source) ?? ""))
+            return false;
+        var reason = onlyMissing ? "only filling missing files" : "installed DLL is newer";
+        operation.Warnings.Add($"{Path.GetFileName(destination)}: kept installed file ({reason})");
+        return true;
+    }
+
+    private UpgradeOperation PerformSync(UpgradeOperation operation, string ngxBasePath, bool onlyMissing)
     {
         operation.Status = OperationStatus.InProgress;
         var releaseVersionsPath = Path.Combine(ngxBasePath, ReleaseSubPath);
@@ -366,14 +367,11 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 				var destDll = FindDll(operation.TargetPath, dll)
 					?? Path.Combine(operation.TargetPath, dll);
 
+                if (KeepInstalled(operation, srcDll, destDll, onlyMissing)) continue;
 				if (!OperationGuard.VerifyDllSignature(srcDll))
 				{
 					throw new InvalidOperationException($"DLL {dll} failed signature verification");
 				}
-				// A missing companion can trigger a repair from an older SDK. Keep newer DLLs.
-				if (File.Exists(destDll) && _versionComparer.IsNewer(
-					DllVersionReader.ReadFileVersion(destDll) ?? "", DllVersionReader.ReadFileVersion(srcDll) ?? ""))
-					continue;
                 ReplaceFile(srcDll, destDll, changes);
                 operation.FilesCopied.Add(dll);
 			}
@@ -381,7 +379,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
 		var srcConfig = Path.Combine(binPath, "nvngx_package_config.txt");
 		var destConfig = FindConfig(operation.TargetPath)
 			?? Path.Combine(operation.TargetPath, "nvngx_package_config.txt");
-		if (operation.FilesCopied.Contains("nvngx_dlss.dll") && File.Exists(srcConfig))
+		if (!onlyMissing && operation.FilesCopied.Contains("nvngx_dlss.dll") && File.Exists(srcConfig))
 		{
             ReplaceFile(srcConfig, destConfig, changes);
 			operation.FilesCopied.Add("nvngx_package_config.txt");
@@ -401,7 +399,7 @@ var needsResync = ShouldResyncForMissingDlls(operation.TargetPath, operation.Sou
             var pl = StreamlineOverrideService.SyncPlugins(binPath, ngxBasePath);
             foreach (var w in pl.Written) operation.FilesCopied.Add("plugins\\" + w);
             foreach (var s in pl.Skipped)
-                Debug.WriteLine($"PerformSync: streamline plugin {s}");
+                operation.Warnings.Add($"Streamline plugin {s}");
 
             operation.Status = OperationStatus.Completed;
             operation.CompletedAt = DateTime.UtcNow;
