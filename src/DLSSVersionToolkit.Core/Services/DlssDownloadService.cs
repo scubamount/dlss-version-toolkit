@@ -160,6 +160,9 @@ public class DlssDownloadService : IDlssDownloadService
 
     public async Task<string?> DownloadLatestAsync(IProgress<int>? progress = null, CancellationToken ct = default)
     {
+        // Even a synchronous HTTP response must not run WinVerifyTrust or ZIP work on the UI thread.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        ct.ThrowIfCancellationRequested();
         var latest = FindLatestDownloadableRelease(await GetAvailableReleasesAsync(ct));
         if (latest == null) return null;
 
@@ -199,21 +202,23 @@ public class DlssDownloadService : IDlssDownloadService
                             await output.WriteAsync(buffer.AsMemory(0, count), ct);
                             received += count;
                             if (expected > 0)
-                                progress?.Report((i * 100 + (int)(received * 100 / expected.Value)) / SdkDlls.Length);
+                                progress?.Report(Math.Min(99, (i * 100 + (int)(received * 100 / expected.Value)) / SdkDlls.Length));
                         }
                     }
                     if ((expected.HasValue && received != expected) || !OperationGuard.VerifyFile(path, received))
                         throw new InvalidDataException($"{name}: incomplete download.");
                     if (!OperationGuard.VerifyDllSignature(path))
                         throw new InvalidDataException($"{name}: not an x64 PE image.");
+                    ct.ThrowIfCancellationRequested();
                     var signature = _authenticode.Verify(path);
+                    ct.ThrowIfCancellationRequested();
                     if (!signature.IsValid)
                         throw new InvalidDataException($"{name}: Authenticode check failed: {signature.Detail}");
                     var version = _readVersion(path);
                     if (!DllVersionReader.IsValidVersion(version) || !Version.TryParse(version, out _) ||
                         VersionComparer.ParseLoose(version!) != VersionComparer.ParseLoose(latest.Version))
                         throw new InvalidDataException($"{name}: file version '{version}' does not match {latest.Tag}.");
-                    zip.CreateEntryFromFile(path, "bin/x64/" + name, CompressionLevel.Fastest);
+                    await zip.CreateEntryFromFileAsync(path, "bin/x64/" + name, CompressionLevel.Fastest, ct);
                     File.Delete(path);
                 }
             }
@@ -221,6 +226,7 @@ public class DlssDownloadService : IDlssDownloadService
             File.Move(archive, dest, overwrite: true);
             _cachedDownloadPath = dest;
             TrimCache(3);
+            progress?.Report(100);
             return dest;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException ||

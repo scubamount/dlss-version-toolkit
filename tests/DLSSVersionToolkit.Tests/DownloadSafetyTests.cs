@@ -13,8 +13,10 @@ public class DownloadSafetyTests : IDisposable
     {
         public readonly List<string> Requests = new();
         public readonly List<string> Verified = new();
+        public readonly List<TaskScheduler> VerificationSchedulers = new();
         public AuthenticodeResult Verify(string path)
         {
+            VerificationSchedulers.Add(TaskScheduler.Current);
             Verified.Add(Path.GetFileName(path));
             return new() { IsValid = failure != "signature" || Verified.Count != 3 };
         }
@@ -66,13 +68,57 @@ public class DownloadSafetyTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(root));
     }
 
+    private sealed class Reports(Action<int> report) : IProgress<int>
+    {
+        public void Report(int value) => report(value);
+    }
+
+    [Fact]
+    public async Task CancellationDuringVerificationNeverReportsCompletionOrPublishes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = new Payloads("");
+        using var http = new HttpClient(handler);
+        var service = new DlssDownloadService(root, http, handler, path =>
+        {
+            if (handler.Verified.Count == 3) cancellation.Cancel();
+            return handler.FileVersion(path);
+        });
+        var reports = new List<int>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.DownloadLatestAsync(new Reports(reports.Add), cancellation.Token));
+        Assert.NotEmpty(reports);
+        Assert.DoesNotContain(100, reports);
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    [Fact]
+    public async Task DownloadVerifiesDllsOffTheCallingScheduler()
+    {
+        var handler = new Payloads("");
+        using var http = new HttpClient(handler);
+        var service = new DlssDownloadService(root, http, handler, handler.FileVersion);
+        var caller = new ConcurrentExclusiveSchedulerPair();
+        try
+        {
+            var path = await Task.Factory.StartNew(() => service.DownloadLatestAsync(),
+                CancellationToken.None, TaskCreationOptions.None, caller.ExclusiveScheduler).Unwrap();
+            Assert.NotNull(path);
+            Assert.Equal(3, handler.VerificationSchedulers.Count);
+            Assert.DoesNotContain(caller.ExclusiveScheduler, handler.VerificationSchedulers);
+        }
+        finally { caller.Complete(); }
+    }
+
     [Fact]
     public async Task StableTagPublishesAllThreeVerifiedDllsTogether()
     {
         var handler = new Payloads("");
         using var http = new HttpClient(handler);
         var service = new DlssDownloadService(root, http, handler, handler.FileVersion);
-        var path = await service.DownloadLatestAsync();
+        var reports = new List<int>();
+        var path = await service.DownloadLatestAsync(new Reports(reports.Add));
+        Assert.Equal(100, reports.Last());
         Assert.Equal(Path.Combine(root, "dlss-sdk-310.10.0.zip"), path);
         var names = new[] { "nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll" };
         Assert.Equal(names, handler.Verified);
