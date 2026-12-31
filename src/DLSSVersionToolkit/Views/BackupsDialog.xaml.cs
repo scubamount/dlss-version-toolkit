@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using DLSSVersionToolkit.Core.Services;
 using DLSSVersionToolkit.Views;
@@ -42,19 +41,6 @@ public partial class BackupsDialog : Window
             return;
         }
 
-        // Backups live directly under _versionsParentPath as siblings. The restore target is the
-        // CURRENT release version folder under it (the highest-version-named directory) — the same
-        // folder the sync created the backup from. There is no fixed "NGX_Release" subfolder name.
-        var target = CurrentReleaseVersionFolder();
-        if (target == null)
-        {
-            ThemedMessageBox.Show(
-                "Could not find the current NGX Release version folder to restore into. " +
-                "Run a scan first so the active version is known.",
-                "NGX Backups", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
         var confirm = ThemedMessageBox.Show(
             $"Restore the NGX DLLs from the backup created {row.Timestamp:yyyy-MM-dd HH:mm}?\n\n" +
             $"This replaces the DLLs in the current release folder with those {row.FileCount} file(s).\n" +
@@ -62,6 +48,17 @@ public partial class BackupsDialog : Window
             "Restore NGX Backups", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes)
             return;
+
+        var target = _backupService.PrepareRestoreTarget(_versionsParentPath);
+        if (target == null)
+        {
+            ThemedMessageBox.Show(
+                _backupService.UnrestoredFolder is { } pending
+                    ? $"Could not put the previous folder back from {pending}. Close running games and retry Restore."
+                    : "Could not find the current NGX Release version folder to restore into. Run a scan first.",
+                "NGX Backups", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
         // Back up the current state before restoring, so this is reversible too.
         // The selected snapshot may be the oldest one. Do not prune it before the restore.
@@ -85,7 +82,8 @@ public partial class BackupsDialog : Window
                 ? "NGX DLLs restored successfully. Restart your game for the change to take effect."
                 : _backupService.UnrestoredFolder is { } aside
                     ? $"Restore and rollback failed. The previous folder is at {aside}.\n\n" +
-                      $"Close any running game and restore the safety backup from this window:\n{safety}"
+                      $"Close running games and retry Restore in this window. It will first put the previous folder back at {target}.\n\n" +
+                      $"To recover your previous DLLs, select the safety backup:\n{safety}"
                     : $"Restore failed. Your previous DLLs are in the safety backup at {safety}.\n\n" +
                   "What to do: close any running game — it can hold an NGX DLL open — then restore again.",
             "NGX Backups",
@@ -97,30 +95,6 @@ public partial class BackupsDialog : Window
         var refreshed = BackupService.ListBackups(_versionsParentPath);
         foreach (var en in refreshed)
             BackupGrid.Items.Add(new BackupRow(en.Path, en.Timestamp, en.FileCount, en.Path));
-    }
-
-    /// <summary>
-    /// The active NGX Release version folder is the highest version-named directory directly
-    /// under the versions parent (e.g. "310.7.0.0"). Version-named dirs are digits+'.'; backup
-    /// folders (.dlss-backup-*) and anything else are excluded. Returns null if none found.
-    /// </summary>
-    private string? CurrentReleaseVersionFolder()
-    {
-        try
-        {
-            if (!Directory.Exists(_versionsParentPath))
-                return null;
-            // Same canonical predicate + numeric ordering the scanner uses. This used to filter
-            // with a local regex and order with StringComparer.Ordinal, which put 310.9.0.0
-            // above 310.10.0.0 — a restore would then overwrite the WRONG (older) folder and
-            // leave the real newest untouched. That is the v0.0.43 lexical-sort defect class
-            // reappearing in a sibling, which is why the rule now lives in exactly one place.
-            return NgxScanner.OrderVersionFoldersNewestFirst(
-                    Directory.GetDirectories(_versionsParentPath)
-                        .Where(d => NgxScanner.IsVersionFolderName(Path.GetFileName(d))))
-                .FirstOrDefault();
-        }
-        catch { return null; }
     }
 
     private void DoneButton_Click(object sender, RoutedEventArgs e) => Close();

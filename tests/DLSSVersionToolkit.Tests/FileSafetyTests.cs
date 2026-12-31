@@ -206,6 +206,38 @@ public class FileSafetyTests : IDisposable
         Assert.Contains("1 file", result.PartialImportDetail);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RetryingFailedRollbackRecoversTheOriginalReleaseBeforeTakingAnotherBackup(bool hasOlderRelease)
+    {
+        var current = Directory.CreateDirectory(Path.Combine(root, "310.10.0")).FullName;
+        var older = Path.Combine(root, "310.9.0");
+        if (hasOlderRelease)
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(older).FullName, "file"), "older");
+        var backup = Directory.CreateDirectory(Path.Combine(root, "backup")).FullName;
+        File.WriteAllText(Path.Combine(current, "file"), "original");
+        File.WriteAllText(Path.Combine(backup, "file"), "replacement");
+        var locked = true;
+        var service = new BackupService((from, to) =>
+        {
+            if (locked && to == current) throw new IOException("destination locked");
+            Directory.Move(from, to);
+        });
+        Assert.False(service.RestoreBackup(backup, current));
+        Assert.False(Directory.Exists(current));
+        Assert.Null(service.PrepareRestoreTarget(root));
+        locked = false;
+        var target = service.PrepareRestoreTarget(root);
+        Assert.Null(service.UnrestoredFolder);
+        Assert.Equal(current, target);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(target, "file")));
+        Assert.True(service.RestoreBackup(backup, target));
+        Assert.Equal("replacement", File.ReadAllText(Path.Combine(current, "file")));
+        if (hasOlderRelease)
+            Assert.Equal("older", File.ReadAllText(Path.Combine(older, "file")));
+    }
+
     [Fact]
     public void FailedRollbackReportsWhereTheUnrestoredFolderWasLeft()
     {
