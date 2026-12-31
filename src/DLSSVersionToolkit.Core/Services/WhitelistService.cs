@@ -595,7 +595,7 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
 
         try
         {
-            OperationGuard.CopyVerified(ApplicationStoragePath, ApplicationStoragePath + ".bak");
+            OperationGuard.CopyVerified(ApplicationStoragePath, ApplicationStoragePath + ".whitelist.bak");
             await AtomicFile.WriteAllTextAsync(ApplicationStoragePath, updated, ct);
             modifiedFiles.Add(ApplicationStoragePath);
             Debug.WriteLine($"ModifyApplicationStorageJsonAsync: flipped {flagsFlipped} override flag(s) to false");

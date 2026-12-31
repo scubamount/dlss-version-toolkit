@@ -214,10 +214,10 @@ NVIDIA App files, imported models or AnWave. Check the run report for skipped an
 Defense-in-depth for every file operation:
 
 - **Path allowlisting**: NGX syncs and imports only write under `C:\ProgramData\NVIDIA\NGX` and `%APPDATA%\NVIDIA\NGX`; a user-configured path is honored only if it is itself inside the allowlist. AnWave's DLLs go to the toolkit's own `%APPDATA%\DLSSVersionToolkit\AnWave`
-- **Scoped NVIDIA App edits**: the unlock step writes a `.bak` of `ApplicationStorage.json`
-  before modifying it. The whitelist step makes no backup: it flips only five named
-  `Disable_*_Override` flags in `ApplicationStorage.json` and `fingerprint.db`, and Reset does not
-  restore them
+- **Scoped NVIDIA App edits**: before changing `ApplicationStorage.json`, unlock saves
+  `ApplicationStorage.json.bak` and whitelist saves `ApplicationStorage.json.whitelist.bak`
+  alongside it. To undo either edit, copy the corresponding backup over `ApplicationStorage.json`.
+  Whitelist also changes `fingerprint.db` without backing it up. Reset does not undo these edits.
 - **Pre-flight checks**: network, disk space, and write access verified before any download or sync
 - **PE header verification**: checks the MZ and PE markers and x64 machine type before copy. This is not a publisher signature check.
 - **Post-copy validation**: file sizes verified after copy to catch truncated binaries; a copy that fails verification is deleted and reported, never counted as applied

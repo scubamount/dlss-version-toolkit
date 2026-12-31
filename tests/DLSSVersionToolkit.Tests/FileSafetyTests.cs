@@ -27,8 +27,25 @@ public class FileSafetyTests : IDisposable
         File.WriteAllText(path, original);
         var result = await new WhitelistService(root).ApplyWhitelistAsync();
         Assert.True(result.Success, result.ErrorMessage);
-        Assert.Equal(original, File.ReadAllText(path + ".bak"));
+        Assert.Equal(original, File.ReadAllText(path + ".whitelist.bak"));
         Assert.Equal("{\"Disable_SR_Override\":false}"u8.ToArray(), File.ReadAllBytes(path));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhitelistAndUnlockKeepSeparateRollbackCopies(bool unlockFirst)
+    {
+        var path = Path.Combine(root, "ApplicationStorage.json");
+        const string original = """{"Disable_SR_Override":true,"Applications":[{"Application":{"CmsId":23,"IsOpsSupported":false}}]}""";
+        File.WriteAllText(path, original);
+        var service = new WhitelistService(root);
+        Assert.True((unlockFirst ? await service.UnlockUnsupportedGamesAsync() : await service.ApplyWhitelistAsync()).Success);
+        var intermediate = File.ReadAllText(path);
+        Assert.NotEqual(original, intermediate);
+        Assert.True((unlockFirst ? await service.ApplyWhitelistAsync() : await service.UnlockUnsupportedGamesAsync()).Success);
+        Assert.Equal(unlockFirst ? original : intermediate, File.ReadAllText(path + ".bak"));
+        Assert.Equal(unlockFirst ? intermediate : original, File.ReadAllText(path + ".whitelist.bak"));
     }
 
     [Fact]
@@ -81,7 +98,7 @@ public class FileSafetyTests : IDisposable
         var path = Path.Combine(root, "ApplicationStorage.json");
         const string original = "{\"Disable_SR_Override\":true}";
         File.WriteAllText(path, original);
-        Directory.CreateDirectory(path + ".bak");
+        Directory.CreateDirectory(path + ".whitelist.bak");
         Assert.False((await new WhitelistService(root).ApplyWhitelistAsync()).Success);
         Assert.Equal(original, File.ReadAllText(path));
     }
