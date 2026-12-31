@@ -10,12 +10,12 @@ on:
   push:
     branches:
       - main
-      - 'feat/**'
-      - 'fix/**'
-      - 'chore/**'
-      - 'perf/**'
-      - 'refactor/**'
-      - 'docs/**'
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+      - "perf/**"
+      - "refactor/**"
+      - "docs/**"
   pull_request:
     branches:
       - main
@@ -25,6 +25,15 @@ permissions:
   contents: read
 
 jobs:
+  release-guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: bash tests/release-guards.sh
+
   build-and-test:
     runs-on: windows-latest
 
@@ -34,10 +43,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup .NET 9
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '9.0.x'
+          global-json-file: global.json
 
       - name: Restore
         run: dotnet restore src/DLSSVersionToolkit.sln

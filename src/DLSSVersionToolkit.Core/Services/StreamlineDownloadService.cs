@@ -416,7 +416,7 @@ public class StreamlineDownloadService : IStreamlineDownloadService
         {
             try
             {
-                if (file.FullName != _cachedDownloadPath) // never delete active cache
+                if (_cachedDownloadPath == null || !string.Equals(file.FullName, Path.GetFullPath(_cachedDownloadPath), StringComparison.OrdinalIgnoreCase))
                     File.Delete(file.FullName);
             }
             catch { }

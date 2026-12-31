@@ -105,32 +105,55 @@ public class OverrideManifestService : IOverrideManifestService
         _defaultLibraryPath = Path.Combine(root, DefaultLibraryFolderName);
     }
 
+    private Exception? _readFailure;
+    internal string? LastQuarantinedPath { get; private set; }
+
     public OverrideManifest Load()
     {
         try
         {
-            if (!File.Exists(_manifestPath))
-                return new OverrideManifest();
-
             var json = File.ReadAllText(_manifestPath);
-            return JsonSerializer.Deserialize<OverrideManifest>(json) ?? new OverrideManifest();
+            var manifest = JsonSerializer.Deserialize<OverrideManifest>(json);
+            if (manifest?.Overrides == null || manifest.Overrides.Any(record => record?.DllName == null || record.Version == null))
+                throw new JsonException("Invalid override manifest.");
+            _readFailure = null;
+            return manifest;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // A corrupt manifest must not brick the app; an empty one just means "no overrides".
-            System.Diagnostics.Debug.WriteLine($"OverrideManifest load failed: {ex.Message}");
-            return new OverrideManifest();
+            _readFailure = null;
         }
+        catch (JsonException)
+        {
+            var aside = $"{_manifestPath}.corrupt-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+            try
+            {
+                File.Move(_manifestPath, aside);
+                LastQuarantinedPath = aside;
+                _readFailure = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _readFailure = ex;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _readFailure = ex;
+        }
+        return new OverrideManifest();
     }
 
     public void Save(OverrideManifest manifest)
     {
+        if (_readFailure != null)
+            throw new IOException($"Cannot save unreadable override manifest at {_manifestPath}. Reload and retry.", _readFailure);
         var dir = Path.GetDirectoryName(_manifestPath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
         var json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(_manifestPath, json);
+        AtomicFile.WriteAllText(_manifestPath, json);
     }
 
     public string ResolveLibraryPath(OverrideManifest? manifest = null)

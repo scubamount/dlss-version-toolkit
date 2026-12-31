@@ -326,7 +326,7 @@ public class LocalImportAccountingTests
 
     /// <summary>
     /// Walks up from the test binary to the repo root and returns the named subdirectory.
-    /// CI runs from bin/Release/net9.0, so this needs several hops.
+    /// CI runs from bin/Release/net10.0, so this needs several hops.
     /// </summary>
     private static string FindRepoSubdir(string name)
     {

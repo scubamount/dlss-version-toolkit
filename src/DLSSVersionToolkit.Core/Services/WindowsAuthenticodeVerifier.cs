@@ -1,6 +1,7 @@
 namespace DLSSVersionToolkit.Core.Services;
 
 using System.Runtime.Versioning;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 
 /// <summary>Result of an Authenticode signature check.</summary>
@@ -34,8 +35,16 @@ public interface IAuthenticodeVerifier
 /// </summary>
 public class WindowsAuthenticodeVerifier : IAuthenticodeVerifier
 {
-    /// <summary>Accepted signer organizations, matched case-insensitively against the subject.</summary>
-    private static readonly string[] AcceptedSigners = { "NVIDIA" };
+    private const string OrganizationOid = "2.5.4.10", AcceptedOrganization = "NVIDIA Corporation";
+
+    /// <summary>
+    /// True when the certificate's organization is NVIDIA Corporation. The certificate authority checks
+    /// that field, and NVIDIA keeps it the same while the unit (OU) changes between releases.
+    /// </summary>
+    internal static bool IsNvidia(X500DistinguishedName subject) =>
+        subject.EnumerateRelativeDistinguishedNames().Any(part =>
+            !part.HasMultipleElements && part.GetSingleElementType().Value == OrganizationOid &&
+            string.Equals(part.GetSingleElementValue(), AcceptedOrganization, StringComparison.OrdinalIgnoreCase));
 
     public AuthenticodeResult Verify(string filePath)
     {
@@ -53,52 +62,107 @@ public class WindowsAuthenticodeVerifier : IAuthenticodeVerifier
         return VerifyOnWindows(filePath);
     }
 
+    // WINTRUST_ACTION_GENERIC_VERIFY_V2 verifies the file digest and applies timestamp policy.
+    private static readonly Guid VerifyV2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+    private const uint NoUi = 2, FileChoice = 1, VerifyState = 1, CloseState = 2;
+    private const uint RevokeWholeChain = 1, CheckChainExceptRoot = 0x80;
+    private const int NoSignature = unchecked((int)0x800B0100);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInfo
+    {
+        public uint Size;
+        public IntPtr Path, Handle, KnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TrustData
+    {
+        public uint Size;
+        public IntPtr PolicyCallback, SipClient;
+        public uint UiChoice, RevocationChecks, UnionChoice;
+        public IntPtr File;
+        public uint StateAction;
+        public IntPtr State, UrlReference;
+        public uint ProviderFlags, UiContext;
+        public IntPtr SignatureSettings;
+    }
+
+    // Prefixes of CRYPT_PROVIDER_SGNR and CRYPT_PROVIDER_CERT returned by WinTrust.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProviderSigner
+    {
+        public uint Size;
+        public System.Runtime.InteropServices.ComTypes.FILETIME VerifyTime;
+        public uint CertificateCount;
+        public IntPtr Certificates;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProviderCertificate
+    {
+        public uint Size;
+        public IntPtr Context;
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern int WinVerifyTrust(IntPtr window, in Guid action, ref TrustData data);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperProvDataFromStateData(IntPtr state);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr provider, uint index, bool counterSigner, uint counterIndex);
+
     [SupportedOSPlatform("windows")]
     private static AuthenticodeResult VerifyOnWindows(string filePath)
     {
+        var file = new FileInfo { Size = (uint)Marshal.SizeOf<FileInfo>() };
+        var data = new TrustData
+        {
+            Size = (uint)Marshal.SizeOf<TrustData>(), UiChoice = NoUi, UnionChoice = FileChoice,
+            StateAction = VerifyState, RevocationChecks = RevokeWholeChain, ProviderFlags = CheckChainExceptRoot
+        };
         try
         {
-            using var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(filePath));
+            file.Path = Marshal.StringToCoTaskMemUni(Path.GetFullPath(filePath));
+            data.File = Marshal.AllocHGlobal((int)file.Size);
+            Marshal.StructureToPtr(file, data.File, false);
+            var status = WinVerifyTrust(new IntPtr(-1), in VerifyV2, ref data);
+            if (status == NoSignature)
+                return new AuthenticodeResult { Detail = "File is not signed." };
+            if (status != 0 || data.State == IntPtr.Zero)
+                return new AuthenticodeResult { Detail = $"File is altered or untrusted (0x{status:X8})." };
 
-            using var chain = new X509Chain();
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
-            chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
-            // A revocation server that cannot be reached must not silently pass the file.
-            chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(15);
-
-            if (!chain.Build(cert))
-            {
-                var reasons = string.Join(", ",
-                    chain.ChainStatus.Select(s => s.StatusInformation.Trim())
-                        .Where(s => !string.IsNullOrWhiteSpace(s)));
-                return new AuthenticodeResult
-                {
-                    IsValid = false,
-                    Detail = $"certificate chain did not build ({reasons}).",
-                    Signer = cert.Subject,
-                };
-            }
-
-            var trusted = AcceptedSigners.Any(s =>
-                cert.Subject.Contains(s, StringComparison.OrdinalIgnoreCase));
-
+            // Use the signer of the signature Windows actually verified, not a second file read.
+            var provider = WTHelperProvDataFromStateData(data.State);
+            var signerPtr = provider == IntPtr.Zero ? IntPtr.Zero : WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            var signer = signerPtr == IntPtr.Zero ? default : Marshal.PtrToStructure<ProviderSigner>(signerPtr);
+            if (signer.CertificateCount == 0 || signer.Certificates == IntPtr.Zero)
+                return new AuthenticodeResult { Detail = "File is altered or untrusted: no verified signer." };
+            var context = Marshal.PtrToStructure<ProviderCertificate>(signer.Certificates).Context;
+            using var cert = new X509Certificate2(context);
+            var trusted = IsNvidia(cert.SubjectName);
             return new AuthenticodeResult
             {
                 IsValid = trusted,
                 Signer = cert.Subject,
-                Detail = trusted
-                    ? $"signed by {cert.Subject}"
-                    : $"signer is not NVIDIA ({cert.Subject}).",
+                Detail = trusted ? $"signed by {cert.Subject}" : $"signer is not NVIDIA ({cert.Subject})."
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or ArgumentException)
         {
-            // CreateFromSignedFile throws when the file carries no signature at all.
-            return new AuthenticodeResult
+            return new AuthenticodeResult { Detail = $"File is altered or untrusted: {ex.Message}" };
+        }
+        finally
+        {
+            if (data.State != IntPtr.Zero)
             {
-                IsValid = false,
-                Detail = $"no valid Authenticode signature ({ex.Message}).",
-            };
+                data.StateAction = CloseState;
+                WinVerifyTrust(new IntPtr(-1), in VerifyV2, ref data);
+            }
+            Marshal.FreeHGlobal(data.File);
+            Marshal.FreeCoTaskMem(file.Path);
         }
     }
 }

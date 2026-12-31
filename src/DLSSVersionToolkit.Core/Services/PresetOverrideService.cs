@@ -556,10 +556,11 @@ public sealed class PresetOverrideService : IPresetOverrideService
 
     private void CaptureBeforeFirstWrite(DriverSettingsProfile profile, string profileKey)
     {
-        if (_baseline.HasProfile(profileKey)) return;
+        var missing = _baseline.MissingIds(profileKey);
+        if (missing.Count == 0) return;
         var isBase = profileKey == DrsBaselineStore.BaseProfileKey;
         var values = new Dictionary<uint, uint?>();
-        foreach (var id in DrsBaselineStore.ManagedSettingIds)
+        foreach (var id in missing)
             values[id] = ReadOwnUserValue(profile, id, isBase);
         _baseline.RecordIfAbsent(profileKey, values);
     }

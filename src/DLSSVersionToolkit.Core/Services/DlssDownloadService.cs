@@ -1,6 +1,7 @@
 namespace DLSSVersionToolkit.Core.Services;
 
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -35,9 +36,23 @@ public class DlssDownloadService : IDlssDownloadService
     private static readonly HttpClient _http;
     private readonly string CacheDir;
 
-    public DlssDownloadService(string? cacheDirectory = null) =>
+    private readonly HttpClient _client;
+    private readonly IAuthenticodeVerifier _authenticode;
+    private readonly Func<string, string?> _readVersion;
+    private static readonly string[] SdkDlls = ["nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll"];
+
+    public DlssDownloadService(string? cacheDirectory = null)
+        : this(cacheDirectory, _http, new WindowsAuthenticodeVerifier(), DllVersionReader.ReadFileVersion) { }
+
+    internal DlssDownloadService(string? cacheDirectory, HttpClient client, IAuthenticodeVerifier authenticode,
+        Func<string, string?> readVersion)
+    {
         CacheDir = cacheDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "DLSSVersionToolkit", "Downloads");
+        _client = client;
+        _authenticode = authenticode;
+        _readVersion = readVersion;
+    }
 
     static DlssDownloadService()
     {
@@ -46,7 +61,7 @@ public class DlssDownloadService : IDlssDownloadService
     }
 
     private const string GitHubApiUrl = "https://api.github.com/repos/NVIDIA/DLSS/releases?per_page=10";
-    private const string AssetName = "ngx_dlss_demo_windows.zip";
+    private const string TagRoot = "https://raw.githubusercontent.com/NVIDIA/DLSS/";
 
     private string? _cachedDownloadPath;
 
@@ -54,9 +69,9 @@ public class DlssDownloadService : IDlssDownloadService
     // launch (auto-scan) and previously hit the GitHub API each time — wasteful and prone to
     // rate-limiting / offline failures on the startup hot path. Cache the result for a TTL so
     // repeated scans within a session reuse it. Cleared implicitly when the process exits.
-    private static readonly object _releaseCacheLock = new();
-    private static List<DlssRelease>? _cachedReleases;
-    private static DateTime _cachedReleasesAt = DateTime.MinValue;
+    private readonly object _releaseCacheLock = new();
+    private List<DlssRelease>? _cachedReleases;
+    private DateTime _cachedReleasesAt = DateTime.MinValue;
     private static readonly TimeSpan ReleaseCacheTtl = TimeSpan.FromMinutes(30);
 
     public async Task<List<DlssRelease>> GetAvailableReleasesAsync(CancellationToken ct = default)
@@ -93,7 +108,7 @@ public class DlssDownloadService : IDlssDownloadService
             request.Headers.Add("User-Agent", "DLSSVersionToolkit/2.0");
             request.Headers.Add("Accept", "application/vnd.github+json");
 
-            var response = await _http.SendAsync(request, ct);
+            using var response = await _client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
                 var errBody = await response.Content.ReadAsStringAsync(ct);
@@ -106,36 +121,29 @@ public class DlssDownloadService : IDlssDownloadService
 
             foreach (var item in json.RootElement.EnumerateArray())
             {
-                var tag = item.GetProperty("tag_name").GetString() ?? "";
+                var tag = item.TryGetProperty("tag_name", out var tagName) ? tagName.GetString() ?? "" : "";
+                var version = tag.TrimStart('v');
+                if (!DllVersionReader.IsValidVersion(version) || !Version.TryParse(version, out _) ||
+                    (item.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) ||
+                    (item.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True))
+                    continue;
                 var publishedAtStr = item.TryGetProperty("published_at", out var pa) ? pa.GetString() : "";
                 var body = item.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
                 DateTime.TryParse(publishedAtStr, out var publishedAt);
 
-                string? downloadUrl = null;
-                if (item.TryGetProperty("assets", out var assets))
-                {
-                    foreach (var asset in assets.EnumerateArray())
-                    {
-                        var name = asset.GetProperty("name").GetString() ?? "";
-                        if (name.Equals(AssetName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            downloadUrl = asset.TryGetProperty("browser_download_url", out var bdu)
-                                ? bdu.GetString() ?? ""
-                                : "";
-                            break;
-                        }
-                    }
-                }
-
                 releases.Add(new DlssRelease
                 {
                     Tag = tag,
-                    Version = tag.TrimStart('v'),
-                    DownloadUrl = downloadUrl ?? "",
+                    Version = version,
+                    DownloadUrl = $"{TagRoot}{Uri.EscapeDataString(tag)}/lib/Windows_x86_64/rel/",
                     PublishedAt = publishedAt,
                     Body = body
                 });
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (TaskCanceledException)
         {
@@ -144,6 +152,7 @@ public class DlssDownloadService : IDlssDownloadService
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error fetching releases: {ex.Message}");
+            releases.Clear();
         }
 
         return releases;
@@ -151,114 +160,105 @@ public class DlssDownloadService : IDlssDownloadService
 
     public async Task<string?> DownloadLatestAsync(IProgress<int>? progress = null, CancellationToken ct = default)
     {
-	// Pre-flight: network check before GitHub API call
-	if (!OperationGuard.IsNetworkAvailable())
-	{
-		Console.Error.WriteLine("No network available for GitHub API call.");
-		return null;
-	}
+        // Even a synchronous HTTP response must not run WinVerifyTrust or ZIP work on the UI thread.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        ct.ThrowIfCancellationRequested();
+        var latest = FindLatestDownloadableRelease(await GetAvailableReleasesAsync(ct));
+        if (latest == null) return null;
 
-	var releases = await GetAvailableReleasesAsync(ct);
-	var latest = FindLatestDownloadableRelease(releases);
-	if (latest == null)
-		return null;
+        var dest = Path.Combine(CacheDir, $"dlss-sdk-{latest.Version}.zip");
+        if (OperationGuard.HasX64MainDll(dest, streamline: false) && HasFullSet(dest))
+            return _cachedDownloadPath = dest;
+        if (!OperationGuard.HasDiskSpace(CacheDir, 300L * 1024 * 1024))
+        {
+            Console.Error.WriteLine("Insufficient disk space for DLSS SDK download.");
+            return null;
+        }
 
-	if (!Directory.Exists(CacheDir))
-		Directory.CreateDirectory(CacheDir);
-
-	// Check if we already have this exact version cached
-	var fileName = $"dlss-sdk-{latest.Version}.zip";
-	var destPath = Path.Combine(CacheDir, fileName);
-	if (File.Exists(destPath) && OperationGuard.HasX64MainDll(destPath, streamline: false))
-	{
-		_cachedDownloadPath = destPath;
-		return destPath;
-	}
-
-	// Pre-flight: disk space check before download (need ~200 MB for DLSS SDK zip)
-	if (!OperationGuard.HasDiskSpace(CacheDir, 200 * 1024 * 1024))
-	{
-		Console.Error.WriteLine("Insufficient disk space for DLSS SDK download.");
-		return null;
-	}
-        var filePath = destPath + $".{Guid.NewGuid():N}.tmp";
+        var stage = Path.Combine(CacheDir, $".stage-{Guid.NewGuid():N}");
         try
+        {
+            Directory.CreateDirectory(stage);
+            var archive = Path.Combine(stage, "sdk.tmp");
+            var buffer = new byte[81920];
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, latest.DownloadUrl);
-                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-
-                if (!response.IsSuccessStatusCode)
+                for (var i = 0; i < SdkDlls.Length; i++)
                 {
-                    System.Console.Error.WriteLine($"Download failed with status {response.StatusCode}");
-                    return null;
-                }
-
-                var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-
-                await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
-                await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-
-                var buffer = new byte[8192];
-                long totalRead = 0;
-                int bytesRead;
-
-                while ((bytesRead = await contentStream.ReadAsync(buffer, ct)) > 0)
-                {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
-                    totalRead += bytesRead;
-
-                    if (totalBytes > 0)
+                    var name = SdkDlls[i];
+                    var path = Path.Combine(stage, name);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, latest.DownloadUrl + name);
+                    request.Headers.Add("User-Agent", "DLSSVersionToolkit/2.0");
+                    using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                    response.EnsureSuccessStatusCode();
+                    var expected = response.Content.Headers.ContentLength;
+                    long received = 0;
+                    await using (var input = await response.Content.ReadAsStreamAsync(ct))
+                    await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
                     {
-                        var pct = (int)(totalRead * 100 / totalBytes);
-                        progress?.Report(pct);
+                        int count;
+                        while ((count = await input.ReadAsync(buffer, ct)) > 0)
+                        {
+                            await output.WriteAsync(buffer.AsMemory(0, count), ct);
+                            received += count;
+                            if (expected > 0)
+                                progress?.Report(Math.Min(99, (i * 100 + (int)(received * 100 / expected.Value)) / SdkDlls.Length));
+                        }
                     }
+                    if ((expected.HasValue && received != expected) || !OperationGuard.VerifyFile(path, received))
+                        throw new InvalidDataException($"{name}: incomplete download.");
+                    if (!OperationGuard.VerifyDllSignature(path))
+                        throw new InvalidDataException($"{name}: not an x64 PE image.");
+                    ct.ThrowIfCancellationRequested();
+                    var signature = _authenticode.Verify(path);
+                    ct.ThrowIfCancellationRequested();
+                    if (!signature.IsValid)
+                        throw new InvalidDataException($"{name}: Authenticode check failed: {signature.Detail}");
+                    var version = _readVersion(path);
+                    if (!DllVersionReader.IsValidVersion(version) || !Version.TryParse(version, out _) ||
+                        VersionComparer.ParseLoose(version!) != VersionComparer.ParseLoose(latest.Version))
+                        throw new InvalidDataException($"{name}: file version '{version}' does not match {latest.Tag}.");
+                    await zip.CreateEntryFromFileAsync(path, "bin/x64/" + name, CompressionLevel.Fastest, ct);
+                    File.Delete(path);
                 }
-
-                fileStream.Close();
-                contentStream.Close();
-
-                if ((totalBytes >= 0 && totalBytes != totalRead) || !OperationGuard.VerifyFile(filePath, totalRead)
-                    || !OperationGuard.HasX64MainDll(filePath, streamline: false))
-                {
-                    Console.Error.WriteLine("Download incomplete or missing x64 nvngx_dlss.dll.");
-                    return null;
-                }
-                ct.ThrowIfCancellationRequested();
-                File.Move(filePath, destPath, overwrite: true);
-                _cachedDownloadPath = destPath;
-		Console.Error.WriteLine($"Download complete: {destPath} ({totalRead} bytes)");
-
-		// Housekeeping: trim old versions, keep only latest 3
-		TrimCache(3);
-
-		return destPath;
             }
-            catch (UnauthorizedAccessException ex)
+            ct.ThrowIfCancellationRequested();
+            File.Move(archive, dest, overwrite: true);
+            _cachedDownloadPath = dest;
+            TrimCache(3);
+            progress?.Report(100);
+            return dest;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException ||
+                                   ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"DLSS SDK download failed: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            try { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                System.Console.Error.WriteLine($"Access denied writing to cache directory: {ex.Message}");
-                return null;
+                Console.Error.WriteLine($"Could not clean up DLSS staging files: {ex.Message}");
             }
-            catch (IOException ex)
-            {
-                System.Console.Error.WriteLine($"IO error during download: {ex.Message}");
-                return null;
-            }
-            catch (Exception ex)
-            {
-                System.Console.Error.WriteLine($"Download failed: {ex.Message}");
-                return null;
-            }
-            finally
-            {
-                try { File.Delete(filePath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            }
+        }
     }
 
-    /// <summary>
-    /// Returns the first release that actually publishes the required SDK archive. GitHub returns
-    /// releases newest-first, but draft, metadata-only, or assetless releases must not block a
-    /// downloadable release later in the list.
-    /// </summary>
+    // Online refresh upgrades old demo archives. Offline resolution still accepts legacy caches.
+    private static bool HasFullSet(string path)
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(path);
+            return SdkDlls.All(name => zip.GetEntry("bin/x64/" + name) is { Length: > 0 });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static DlssRelease? FindLatestDownloadableRelease(IEnumerable<DlssRelease> releases) =>
         releases.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.DownloadUrl));
 
@@ -349,7 +349,7 @@ public class DlssDownloadService : IDlssDownloadService
         {
             try
             {
-                if (file.FullName != _cachedDownloadPath) // never delete active cache
+                if (_cachedDownloadPath == null || !string.Equals(file.FullName, Path.GetFullPath(_cachedDownloadPath), StringComparison.OrdinalIgnoreCase))
                     File.Delete(file.FullName);
             }
             catch { }

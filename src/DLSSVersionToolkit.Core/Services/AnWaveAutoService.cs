@@ -467,7 +467,7 @@ progress?.Report(30);
             return result;
         }
 
-        var latestRelease = releases.OrderByDescending(e => VersionComparer.ParseLoose(e.DLSS) ?? new Version(0, 0)).First();
+        var latestRelease = NgxScanner.ActiveFirst(releases).First();
 
         progress?.Report(20);
 

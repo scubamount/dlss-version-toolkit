@@ -1,6 +1,6 @@
 ﻿# dlss-version-toolkit Development Guidelines
 
-Hand-maintained. Last updated: 2026-12-28 (v0.80).
+Hand-maintained. Last updated: 2026-12-30 (v0.80).
 
 > Regenerate this file when shipping a release that changes structure, commands, or a standing
 > lesson. There is no generator — the previous header claimed to be machine-derived from feature
@@ -10,8 +10,8 @@ Hand-maintained. Last updated: 2026-12-28 (v0.80).
 
 ## Active Technologies
 
-**.NET 9 + WPF** (`002-dlss-gui`) — the whole shipping app. Single-file `.exe`,
-framework-dependent (needs the .NET 9 Desktop Runtime), C# core logic, CommunityToolkit.Mvvm,
+**.NET 10 + WPF** (`002-dlss-gui`). Single-file `.exe`,
+framework-dependent (needs the .NET 10 Desktop Runtime), C# core logic, CommunityToolkit.Mvvm,
 Hardcodet.NotifyIcon.Wpf, NvAPIWrapper.Net (DRS), SharpCompress.
 
 `src/DLSSVersion/*.psm1`, `src/DLSSVersion.psd1`, `src/DLSSVersion.psm1`, `check-dlss-versions.ps1` and `install.ps1` are the **dead**
@@ -22,7 +22,7 @@ not referenced by the README. Nothing reads them. Treat as removable, not as a s
 
 ```text
 src/
-├── DLSSVersionToolkit.Core/            # Core logic library (no WPF) — all 33 services
+├── DLSSVersionToolkit.Core/            # Core logic library (no WPF), all 34 services
 │   ├── Models/                         # AppSettings, DlssPreset, OverrideManifest,
 │   │                                   #   UpdateRunReport, ScanResult, ...
 │   └── Services/
@@ -48,7 +48,7 @@ src/
 └── DLSSVersionToolkit.sln               # 3 projects: Core, app, Tests
 
 tests/
-└── DLSSVersionToolkit.Tests/            # xUnit, 31 files, 597 tests at v0.79
+└── DLSSVersionToolkit.Tests/            # xUnit, 35 files
 ```
 
 The single-file `DLSSVersionToolkit.exe` (~4 MB, framework-dependent) is produced by CI on each
@@ -56,8 +56,8 @@ The single-file `DLSSVersionToolkit.exe` (~4 MB, framework-dependent) is produce
 
 ## Commands
 
-**Windows only.** The app targets `net9.0-windows` with `UseWPF`, so it cannot be built or tested
-on macOS or Linux — the `windows-latest` GitHub Actions runners are the only build/test path.
+**Windows app.** The app targets `net10.0-windows` with `UseWPF`. Use the SDK in `global.json`.
+Core tests can also run on macOS and Linux; native trust checks and the GUI require Windows.
 `ci.yml` runs build + tests on pushes to `main`, `feat/**`, `fix/**`, `chore/**`, `perf/**`, `refactor/**`, `docs/**` and on every PR to main; `release.yml` publishes the exe on a `v*` tag from a separate `contents: write` job that runs no project code.
 
 ```bash
@@ -83,7 +83,7 @@ spending a CI round-trip:** port its predicate to Python, run it against
 
 ## Code Style
 
-- **C# / .NET 9**: CommunityToolkit.Mvvm `[ObservableProperty]` / `[RelayCommand]` source
+- **C# / .NET 10**: CommunityToolkit.Mvvm `[ObservableProperty]` / `[RelayCommand]` source
   generators.
 - **WPF**: NVIDIA-leaning sidebar dashboard, true-black canvas (#000000) with layered panel
   surfaces (#0E0E0E/#171717), #76B900 green strictly as a signal accent, Inter/Segoe UI font,

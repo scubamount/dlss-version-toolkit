@@ -17,7 +17,7 @@ Check the installed NVIDIA DLSS versions on Windows before you update a DLL or c
   <a href="https://github.com/scubamount/dlss-version-toolkit"><img src="https://img.shields.io/github/stars/scubamount/dlss-version-toolkit?style=flat-square&labelColor=12181B&color=3D474D" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3D474D?style=flat-square&labelColor=12181B" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-3D474D?style=flat-square&labelColor=12181B" alt="Platform">
-  <img src="https://img.shields.io/badge/.NET-9.0-3D474D?style=flat-square&labelColor=12181B" alt=".NET 9">
+  <img src="https://img.shields.io/badge/.NET-10.0-3D474D?style=flat-square&labelColor=12181B" alt=".NET 10">
 </p>
 
 <p align="center">
@@ -54,9 +54,9 @@ It is one `.exe` file and has no installer.
 Download **`DLSSVersionToolkit.exe`** from the
 [latest release](https://github.com/scubamount/dlss-version-toolkit/releases/latest) and run it.
 It is a single file and has no installer. It requires the
-[.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)
+[.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 (Windows shows a "Download it now" dialog if it is missing. You can also install it with
-`winget install Microsoft.DotNet.DesktopRuntime.9`).
+`winget install Microsoft.DotNet.DesktopRuntime.10`).
 
 The app updates itself: when a newer release ships, an **update-available** pill appears
 in the header. Click it to download, swap, and restart in place. You can turn this off in Settings.
@@ -64,7 +64,7 @@ in the header. Click it to download, swap, and restart in place. You can turn th
 ### Build from source
 
 ```powershell
-# Requires the .NET 9 SDK
+# Requires the .NET 10 SDK specified in global.json
 git clone https://github.com/scubamount/dlss-version-toolkit.git
 cd dlss-version-toolkit
 dotnet build src/DLSSVersionToolkit.sln --configuration Release
@@ -177,7 +177,7 @@ The toolkit reads versions from these sources. Update All writes to NGX Release 
 | **NGX Staging** | Driver-staged DLSS versions | NVIDIA drivers |
 | **AnWave** | Global DLL injection override | Auto-installed by this tool ([SimonMacer/AnWave](https://github.com/SimonMacer/AnWave)) |
 | **Streamline SDK** | NVIDIA's SDK with the latest DLLs | Auto-downloaded ([NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline)) |
-| **DLSS SDK** | Official `ngx_dlss_demo_windows.zip` | Auto-downloaded ([NVIDIA/DLSS](https://github.com/NVIDIA/DLSS)) |
+| **DLSS SDK** | Super Resolution, Ray Reconstruction and Frame Generation DLLs from the stable tag | [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS). New downloads must pass x64, Authenticode and version checks before caching. Older offline caches remain usable. |
 | **Local imports** | DLLs you imported yourself, tracked in an override manifest with SHA-256 verification | This tool |
 
 ### The dashboard
@@ -214,10 +214,10 @@ NVIDIA App files, imported models or AnWave. Check the run report for skipped an
 Defense-in-depth for every file operation:
 
 - **Path allowlisting**: NGX syncs and imports only write under `C:\ProgramData\NVIDIA\NGX` and `%APPDATA%\NVIDIA\NGX`; a user-configured path is honored only if it is itself inside the allowlist. AnWave's DLLs go to the toolkit's own `%APPDATA%\DLSSVersionToolkit\AnWave`
-- **Scoped NVIDIA App edits**: the unlock step writes a `.bak` of `ApplicationStorage.json`
-  before modifying it. The whitelist step makes no backup: it flips only five named
-  `Disable_*_Override` flags in `ApplicationStorage.json` and `fingerprint.db`, and Reset does not
-  restore them
+- **Scoped NVIDIA App edits**: before changing `ApplicationStorage.json`, unlock saves
+  `ApplicationStorage.json.bak` and whitelist saves `ApplicationStorage.json.whitelist.bak`
+  alongside it. To undo either edit, copy the corresponding backup over `ApplicationStorage.json`.
+  Whitelist also changes `fingerprint.db` without backing it up. Reset does not undo these edits.
 - **Pre-flight checks**: network, disk space, and write access verified before any download or sync
 - **PE header verification**: checks the MZ and PE markers and x64 machine type before copy. This is not a publisher signature check.
 - **Post-copy validation**: file sizes verified after copy to catch truncated binaries; a copy that fails verification is deleted and reported, never counted as applied
@@ -239,7 +239,7 @@ cannot be read, the update is still shown but not installed; clicking Update ret
 
 | Symptom | Fix |
 |---|---|
-| **App won't launch** | Install the [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0), or run `winget install Microsoft.DotNet.DesktopRuntime.9` |
+| **App won't launch** | Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0), or run `winget install Microsoft.DotNet.DesktopRuntime.10` |
 | **"Administrator access is required to restart NVIDIA services"** | Run as Administrator. This step edits NVIDIA App data and restarts its services, which needs elevation |
 | **Access denied during an NGX sync or local import** | Close any running game. A running game holds its NGX DLLs open. Sync writes go to user-writable folders (`C:\ProgramData\NVIDIA\NGX\`), so elevation normally cannot help here |
 | **INSTALLED VERSIONS is empty** | Install the NVIDIA App and enable DLSS override for at least one game (this creates the NGX folders), then rescan |
@@ -277,7 +277,7 @@ dlss-version-toolkit/
 The single-file `DLSSVersionToolkit.exe` (~4.4 MB, framework-dependent) is built and tested by CI on every
 `v*` tag and attached to the GitHub release. It is **not** committed to the repo.
 
-**Built with:** .NET 9 + WPF · CommunityToolkit.Mvvm · Hardcodet.NotifyIcon.Wpf ·
+**Built with:** .NET 10 + WPF · CommunityToolkit.Mvvm · Hardcodet.NotifyIcon.Wpf ·
 NvAPIWrapper.Net (DRS preset overrides) · SharpCompress.
 
 ---

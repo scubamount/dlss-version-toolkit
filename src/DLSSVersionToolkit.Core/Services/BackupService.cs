@@ -7,6 +7,8 @@ public interface IBackupService
 {
 	string? CreateBackup(string releaseFolderPath, string versionsParentPath, bool deferCleanup = false);
 	bool RestoreBackup(string backupPath, string releaseFolderPath);
+	string? UnrestoredFolder => null;
+	string? PrepareRestoreTarget(string versionsParentPath) => BackupService.CurrentReleaseVersionFolder(versionsParentPath);
 	/// <summary>Deletes backups beyond the newest <paramref name="keepCount"/>; returns how many were removed.</summary>
 	int CleanupOldBackups(string versionsParentPath, int keepCount = BackupService.DefaultKeepCount);
 	/// <summary>Verifies that a backup directory exists, contains files, and optionally matches expected file count.</summary>
@@ -18,6 +20,12 @@ public sealed record BackupEntry(string Path, DateTime Timestamp, int FileCount)
 
 public class BackupService : IBackupService
 {
+    private readonly Action<string, string> _move;
+    public BackupService() : this(Directory.Move) { }
+    internal BackupService(Action<string, string> move) => _move = move;
+    private (string Aside, string Target)? _pendingRollback;
+    public string? UnrestoredFolder => _pendingRollback?.Aside;
+
     // Canonical backup-folder prefix and restore-aside suffix live on NgxScanner, because the
     // SCANNER is the component that must skip these folders. Duplicating the literal here is
     // how a producer and its skip-filter drift apart (rename the prefix, the scanner silently
@@ -116,8 +124,46 @@ public class BackupService : IBackupService
         }
     }
 
+    public string? PrepareRestoreTarget(string versionsParentPath)
+    {
+        // A failed rollback hides the active version from the scanner. Finish that move
+        // before taking another safety copy, never substituting an older release.
+        if (_pendingRollback is not { } pending ||
+            !string.Equals(Path.GetDirectoryName(pending.Target), Path.TrimEndingDirectorySeparator(versionsParentPath),
+                StringComparison.OrdinalIgnoreCase))
+            return CurrentReleaseVersionFolder(versionsParentPath);
+
+        try
+        {
+            if (!Directory.Exists(pending.Target))
+                _move(pending.Aside, pending.Target);
+            _pendingRollback = null;
+            return pending.Target;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"PrepareRestoreTarget: {ex.Message}");
+            return null;
+        }
+    }
+
+    internal static string? CurrentReleaseVersionFolder(string versionsParentPath)
+    {
+        try
+        {
+            if (!Directory.Exists(versionsParentPath))
+                return null;
+            return NgxScanner.OrderVersionFoldersNewestFirst(
+                    Directory.GetDirectories(versionsParentPath)
+                        .Where(d => NgxScanner.IsVersionFolderName(Path.GetFileName(d))))
+                .FirstOrDefault();
+        }
+        catch { return null; }
+    }
+
     public bool RestoreBackup(string backupPath, string releaseFolderPath)
     {
+        _pendingRollback = null;
         if (string.IsNullOrEmpty(backupPath) || string.IsNullOrEmpty(releaseFolderPath))
             return false;
 
@@ -137,14 +183,22 @@ public class BackupService : IBackupService
                 return false;
 
             if (Directory.Exists(releaseFolderPath))
-                Directory.Move(releaseFolderPath, aside);
+            {
+                _move(releaseFolderPath, aside);
+                _pendingRollback = (aside, releaseFolderPath);
+            }
             try
             {
-                Directory.Move(staged, releaseFolderPath);
+                _move(staged, releaseFolderPath);
+                _pendingRollback = null;
             }
             catch
             {
-                if (Directory.Exists(aside)) Directory.Move(aside, releaseFolderPath);
+                if (_pendingRollback != null)
+                {
+                    _move(aside, releaseFolderPath);
+                    _pendingRollback = null;
+                }
                 throw;
             }
 

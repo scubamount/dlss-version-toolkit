@@ -1739,8 +1739,12 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
 				}
 				else
 				{
-					_runReports.Add("Streamline", "ok", string.IsNullOrEmpty(streamlineOp.ErrorMessage)
-						? $"v{streamlineVersion} synced" : streamlineOp.ErrorMessage);
+                    var detail = string.IsNullOrEmpty(streamlineOp.ErrorMessage)
+                        ? $"v{streamlineVersion} synced" : streamlineOp.ErrorMessage;
+                    if (streamlineOp.Warnings.Count > 0)
+                        _runReports.Add("Streamline", "warn", $"{detail}; {string.Join("; ", streamlineOp.Warnings)}");
+                    else
+                        _runReports.Add("Streamline", "ok", detail);
 				}
 			}
 			else
@@ -1801,8 +1805,12 @@ private async Task<WhitelistOutcome> ApplyWhitelistInternalAsync(bool restartSer
                     "DLSS Version Toolkit", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            _runReports.Add("DLSS SDK", "ok", string.IsNullOrEmpty(ngxOp.ErrorMessage)
-                ? $"v{sdkVersion} synced to NGX ({ngxOp.FilesCopied.Count} file(s))" : ngxOp.ErrorMessage);
+            var syncDetail = string.IsNullOrEmpty(ngxOp.ErrorMessage)
+                ? $"v{sdkVersion} synced to NGX ({ngxOp.FilesCopied.Count} file(s))" : ngxOp.ErrorMessage;
+            if (ngxOp.Warnings.Count > 0)
+                _runReports.Add("DLSS SDK", "warn", $"{syncDetail}; {string.Join("; ", ngxOp.Warnings)}");
+            else
+                _runReports.Add("DLSS SDK", "ok", syncDetail);
 
             // Step 2a: Import local DLLs, when the pre-flight dialog asked for it. This runs AFTER
             // the SDK sync so the user's files land on top of whatever the channel just installed,

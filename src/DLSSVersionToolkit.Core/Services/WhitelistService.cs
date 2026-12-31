@@ -56,11 +56,18 @@ public interface IWhitelistService
 
 public sealed class WhitelistService : IWhitelistService
 {
-    private static readonly string NvBackendBasePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "NVIDIA Corporation", "NVIDIA app", "NvBackend");
+    private readonly string NvBackendBasePath;
+    private readonly string ApplicationStoragePath;
 
-    private static readonly string ApplicationStoragePath = Path.Combine(NvBackendBasePath, "ApplicationStorage.json");
+    public WhitelistService() : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "NVIDIA Corporation", "NVIDIA app", "NvBackend")) { }
+
+    internal WhitelistService(string root)
+    {
+        NvBackendBasePath = root;
+        ApplicationStoragePath = Path.Combine(root, "ApplicationStorage.json");
+    }
 
     // Explicit allowlist, NOT a blanket match on keys ending in "_Override". A comparable tool
     // (horovodovodo4ka/dlss-overrides-enabler) does `replace("_Override\":true", ...)` across the
@@ -249,7 +256,7 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
     /// (581.80 notably), so any fingerprint.db outside our two guesses kept its
     /// Disable_*_Override flags ON and the whitelist stayed effectively off.
     /// </summary>
-    private static IEnumerable<string> EnumerateFingerprintDbPaths()
+    private IEnumerable<string> EnumerateFingerprintDbPaths()
     {
         if (!Directory.Exists(NvBackendBasePath))
             yield break;
@@ -500,7 +507,7 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
         // Undocumented field on a file NVIDIA App rewrites — always leave a rollback point.
         try
         {
-            File.Copy(ApplicationStoragePath, ApplicationStoragePath + ".bak", overwrite: true);
+            OperationGuard.CopyVerified(ApplicationStoragePath, ApplicationStoragePath + ".bak");
         }
         catch (Exception ex)
         {
@@ -509,8 +516,7 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
 
         try
         {
-            await File.WriteAllTextAsync(ApplicationStoragePath, updated,
-                new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
+            await AtomicFile.WriteAllTextAsync(ApplicationStoragePath, updated, ct);
             modifiedFiles.Add(ApplicationStoragePath);
             Debug.WriteLine($"UnlockUnsupportedGamesAsync: set IsOpsSupported=true for {appsFlipped.Count} app(s): {string.Join(", ", appsFlipped)}");
             return new WhitelistResult(true, appsFlipped.Count, null, modifiedFiles);
@@ -589,11 +595,8 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
 
         try
         {
-            // UTF-8 without BOM, matching the reference script's Utf8NoBomEncoding. The default
-            // File.WriteAllTextAsync encoding is also BOM-less UTF-8, but pin it explicitly —
-            // NVIDIA App fails to parse this file if a BOM appears.
-            await File.WriteAllTextAsync(ApplicationStoragePath, updated,
-                new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
+            OperationGuard.CopyVerified(ApplicationStoragePath, ApplicationStoragePath + ".whitelist.bak");
+            await AtomicFile.WriteAllTextAsync(ApplicationStoragePath, updated, ct);
             modifiedFiles.Add(ApplicationStoragePath);
             Debug.WriteLine($"ModifyApplicationStorageJsonAsync: flipped {flagsFlipped} override flag(s) to false");
             return (true, flagsFlipped, null, modifiedFiles, true);
@@ -696,7 +699,7 @@ public async Task<WhitelistResult> ApplyWhitelistAsync(CancellationToken ct = de
         try
         {
             // UTF-8 without BOM, matching the reference script's WriteAllLines + Utf8NoBomEncoding.
-            File.WriteAllText(fpdbPath, updated, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            AtomicFile.WriteAllText(fpdbPath, updated);
 
             // Re-arm read-only so NVIDIA App does not rewrite the flags back to 1.
             TrySetReadOnly(fpdbPath);
